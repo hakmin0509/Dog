@@ -19,9 +19,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 try:  # 패키지 실행과 단독 실행을 모두 지원
+    from .filters import FilterDecision, MarketFilter, filter_settings
     from .risk import Limits, RiskManager, now_kst
     from .strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 except ImportError:  # pragma: no cover - 단독 실행 경로
+    from filters import FilterDecision, MarketFilter, filter_settings
     from risk import Limits, RiskManager, now_kst
     from strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 
@@ -61,6 +63,10 @@ class Broker:
     def quote(self) -> Quote:
         raise NotImplementedError
 
+    def daily_candles(self, count: int = 0) -> List[Dict[str, Any]]:
+        """일봉(과거→최신). 진입 필터가 쓴다. 모르는 브로커는 빈 목록 → 필터 판단 보류."""
+        return []
+
     def position(self) -> Dict[str, float]:
         return {"qty": 0, "avg_price": 0.0}
 
@@ -83,7 +89,8 @@ class PaperBroker(Broker):
     mode = "paper"
 
     def __init__(self, cash: float = 3_000_000, price: float = 72_000, symbol: str = "005930",
-                 name: str = "삼성전자", fee_bps: float = 1.5, tax_bps: float = 15.0, slip_bps: float = 5.0):
+                 name: str = "삼성전자", fee_bps: float = 1.5, tax_bps: float = 15.0, slip_bps: float = 5.0,
+                 candles: Optional[List[Dict[str, Any]]] = None):
         self._cash = cash
         self._price = price
         self._qty = 0
@@ -94,6 +101,7 @@ class PaperBroker(Broker):
         self.tax_bps = tax_bps
         self.slip_bps = slip_bps
         self.fills: List[dict] = []
+        self.candles = list(candles or [])   # 테스트·리허설용 일봉(없으면 필터는 판단 보류)
 
     def set_price(self, price: float) -> None:
         self._price = float(price)
@@ -101,6 +109,10 @@ class PaperBroker(Broker):
     def quote(self) -> Quote:
         return Quote(price=self._price, prev_close=self._price, prev_range=self._price * 0.02,
                      day_open=self._price)
+
+    def daily_candles(self, count: int = 0) -> List[Dict[str, Any]]:
+        rows = self.candles
+        return rows[-count:] if count and len(rows) > count else list(rows)
 
     def position(self) -> Dict[str, float]:
         return {"qty": self._qty, "avg_price": self._avg}
@@ -172,6 +184,10 @@ class TossBroker(Broker):
             prev_range=ctx.get("prev_range", 0.0),
             day_open=ctx.get("today_open", 0.0),
         )
+
+    def daily_candles(self, count: int = 0) -> List[Dict[str, Any]]:
+        """추세·거래량 필터용 일봉. 하루에 몇 번만 바뀌니 MarketFilter 가 캐시해서 쓴다."""
+        return self.client.candles(self.symbol, "1d", max(2, int(count or 160)))
 
     def position(self) -> Dict[str, float]:
         if self.client.live_orders:
@@ -263,6 +279,15 @@ class Engine:
         self.last_quote: Optional[Quote] = None
         self.day = now_kst().strftime("%Y-%m-%d")
 
+        # ── 진입 필터 (상승 추세 · 거래량 급증) ──────────
+        fs = filter_settings(settings)
+        self.filters: Optional[MarketFilter] = None
+        if fs["trend_enabled"] or fs["volume_enabled"]:
+            self.filters = MarketFilter(lambda count=0: self.broker.daily_candles(count), **fs)
+        self.filter_decision: Optional[FilterDecision] = None
+        self.filter_blocks: int = 0          # 오늘 필터로 막힌 사이클 수
+        self._filter_logged: set = set()
+
     # ── 상태 ─────────────────────────────────────────
     @property
     def journal_path(self) -> Path:
@@ -297,8 +322,29 @@ class Engine:
             "day_pnl_pct": round(self.risk.day_pnl_pct(equity), 2),
             "plan": self.plan.as_dict() if self.plan else None,
             "filled_levels": self.filled_levels,
+            "filters": self.filter_decision.as_dict() if self.filter_decision else self.filter_state(),
+            "filter_blocks": self.filter_blocks,
             "risk": self.risk.status(),
             "api": {"min_interval": self.s.min_request_interval},
+        }
+
+    def filter_state(self) -> Dict[str, Any]:
+        """필터 설정만 담은 상태 — 아직 판단 전이어도 화면에 무엇이 켜졌는지 보여 준다."""
+        f = self.filters
+        if f is None:
+            return {"ok": True, "label": "필터 꺼짐", "code": "off",
+                    "reason": "상승 추세·거래량 필터 모두 꺼짐"}
+        return {
+            "ok": True,
+            "label": "대기",
+            "code": "idle",
+            "reason": "아직 진입 시점이 없어 판단 전입니다.",
+            "trend_enabled": f.trend_enabled,
+            "volume_enabled": f.volume_enabled,
+            "volume_surge_ratio": f.volume_surge_ratio,
+            "ma_short": f.ma_short,
+            "ma_mid": f.ma_mid,
+            "ma_long": f.ma_long,
         }
 
     def write_status(self, price: float) -> Dict[str, Any]:
@@ -326,6 +372,8 @@ class Engine:
         )
         self.filled_levels = []
         self.day = now_kst().strftime("%Y-%m-%d")
+        self.filter_blocks = 0
+        self._filter_logged.clear()
 
     # ── 한 사이클 ────────────────────────────────────
     def cycle(self, force: bool = False) -> Dict[str, Any]:
@@ -398,6 +446,18 @@ class Engine:
                     continue
                 if price > level.price:
                     continue
+                # 사다리에 닿았다 — 사기 전에 '추세·거래량'을 한 번만 확인한다
+                gate = self._entry_gate(price, now)
+                if gate is not None and gate.blocked:
+                    self.filter_blocks += 1
+                    actions.append({"action": "FILTER", "level": level.n, "reason": gate.reason,
+                                    "code": gate.code, "detail": gate.as_dict()})
+                    key = (self.day, gate.code)
+                    if key not in self._filter_logged:
+                        self._filter_logged.add(key)
+                        self.log_trade({"side": "FILTER", "price": price, "qty": 0,
+                                        "reason": f"진입 차단 — {gate.reason}", "code": gate.code})
+                    break
                 # 사다리는 위에서 아래로 — 이미 지나간 칸은 건너뛰지 않고 한 칸씩만
                 ok, why = self.risk.check_order("BUY", level.price, level.qty, current_price=price, level=level.n)
                 if not ok:
@@ -423,6 +483,19 @@ class Engine:
         snap["actions"] = actions
         snap["events"] = events
         return snap
+
+    # ── 진입 필터 ────────────────────────────────────
+    def _entry_gate(self, price: float, now: Optional[datetime] = None) -> Optional[FilterDecision]:
+        """신규 진입 가부. 필터가 없으면 None(그냥 통과)."""
+        if self.filters is None:
+            return None
+        try:
+            decision = self.filters.evaluate(price, now=now)
+        except Exception as e:  # noqa: BLE001 - 필터 오류로 매매를 세우지 않는다
+            log.warning("진입 필터 오류 — 통과로 처리: %s", e)
+            return None
+        self.filter_decision = decision
+        return decision
 
 
 def build_engine(settings, demo: bool = False) -> Engine:

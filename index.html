@@ -545,6 +545,37 @@
               </div>
               <div class="note"><span class="ic">i</span><div>물타기로 평단이 내려가면 두 장치의 기준도 <b>새 평단</b>으로 다시 잡습니다. 옛 고점 때문에 손실로 청산되는 것을 막기 위해서입니다.</div></div>
             </div>
+
+            <div class="card">
+              <h2><span class="n">G</span>진입 필터 <span class="right" id="filterRight">—</span></h2>
+              <p class="lead" style="margin-bottom:10px">사기 전에 자리를 봅니다. 세 필터를 모두 통과할 때만 신규 진입하고, <b>청산은 막지 않습니다</b>.</p>
+
+              <div class="switchrow">
+                <div><div class="t">상승 추세 필터 (이평선 정배열)</div><div class="d">현재가 &gt; <b>20일선</b> &gt; <b>60일선</b>(·150일선 위)일 때만 진입 — 역배열·하락 구간을 거릅니다</div></div>
+                <label class="sw"><input type="checkbox" id="f-trend" aria-label="상승 추세 필터"><span></span></label>
+              </div>
+
+              <div class="switchrow">
+                <div><div class="t">거래량 급증 필터</div><div class="d">20일 평균 거래량의 <b id="volRatioLabel">1.3</b>배 이상일 때만 진입 — 거래량 없는 가짜 돌파를 거릅니다</div></div>
+                <label class="sw"><input type="checkbox" id="f-vol" aria-label="거래량 급증 필터"><span></span></label>
+              </div>
+              <div class="field" id="volWrap">
+                <div class="lab">20일 평균 대비 배수 <span class="v" id="volRatioVal">1.3배</span></div>
+                <input type="range" id="f-volratio" min="1" max="3" step="0.1" aria-label="거래량 급증 배수">
+              </div>
+
+              <div class="switchrow">
+                <div><div class="t">qlib 팩터 점수 <span class="badge acc" style="font-size:9px">Alpha158 경량</span></div><div class="d">모멘텀(5·20일) 40 · 변동성 대비 효율 30 · 20일 레인지 위치 30 = 100점 중 <b id="qlibMinLabel">55</b>점 이상일 때만 진입</div></div>
+                <label class="sw"><input type="checkbox" id="f-qlib" aria-label="qlib 팩터 점수 필터"><span></span></label>
+              </div>
+              <div class="field" id="qlibWrap">
+                <div class="lab">기준 점수 <span class="v" id="qlibMinVal">55점</span></div>
+                <input type="range" id="f-qlibmin" min="0" max="90" step="5" aria-label="팩터 기준 점수">
+              </div>
+
+              <div id="filterPass" style="margin-top:4px"></div>
+              <div class="note"><span class="ic">i</span><div>필터가 셋 다 켜지면 서로 겹쳐 <b>진입이 크게 줄어듭니다</b>(가상 20일 기준 통과 1~3할). 진입이 너무 없으면 아래 <b>섀도 계좌 → 필터 효과</b>를 보고 기준 점수나 배수를 낮추세요.</div></div>
+            </div>
           </div>
 
           <div class="grid">
@@ -632,7 +663,12 @@
               <div id="compareTable"></div>
             </div>
             <div class="card">
-              <h2><span class="n">05</span>왜 마이너스가 나오나</h2>
+              <h2><span class="n">05</span>진입 필터 효과 <span class="right" id="filterEffRight">—</span></h2>
+              <div id="filterEffect"></div>
+              <p class="hint">같은 가상 경로를 <b>필터 켬</b>과 <b>끔</b>으로 두 번 굴린 값입니다. 필터는 나쁜 자리를 거르는 대신 거래 자체를 줄입니다.</p>
+            </div>
+            <div class="card">
+              <h2><span class="n">06</span>왜 마이너스가 나오나</h2>
               <div class="checklist">
                 <div class="checkitem"><span class="ic">1</span><div><div class="t">비용이 먼저 빠집니다</div><div class="d">수수료 0.015% + 거래세 0.15% + 슬리피지 0.05% ≈ 왕복 0.28%. 하루 두 번만 돌아도 0.56%입니다.</div></div></div>
                 <div class="checkitem"><span class="ic">2</span><div><div class="t">가상 경로에는 종목 선택의 엣지가 없습니다</div><div class="d">무작위 경로에서는 규칙만으로 이길 수 없습니다. 실제 성과는 어떤 종목을 고르고 언제 들어가는지에서 갈립니다.</div></div></div>
@@ -721,7 +757,7 @@
             <div class="card">
               <h2><span class="n">D</span>엔진에 실제로 걸린 안전장치</h2>
               <div id="deviceTable"></div>
-              <p class="hint">모두 <span class="mono">trader/risk.py</span> 와 <span class="mono">trader/toss_client.py</span> 에 구현돼 있고, 테스트 36개로 확인했습니다.</p>
+              <p class="hint">모두 <span class="mono">trader/risk.py</span> 와 <span class="mono">trader/toss_client.py</span> 에 구현돼 있고, 테스트 76개로 확인했습니다.</p>
             </div>
             <div class="card">
               <h2><span class="n">E</span>비상 정지 · 재개</h2>
@@ -931,6 +967,11 @@ var S = {
   beTrig: num(lsGet('beTrig',1.5),1.5),
   beBuf: num(lsGet('beBuf',0.2),0.2),
   maxOrder: num(lsGet('maxOrder',50000),50000),
+  trendFilter: lsGet('trendFilter','1') === '1',
+  volFilter: lsGet('volFilter','1') === '1',
+  volRatio: num(lsGet('volRatio',1.3),1.3),
+  qlibFactor: lsGet('qlibFactor','1') === '1',
+  qlibMin: num(lsGet('qlibMin',55),55),
   dailyLoss: num(lsGet('dailyLoss',3),3),
   crash: num(lsGet('crash',3),3),
   crashWin: num(lsGet('crashWin',5),5),
@@ -955,6 +996,8 @@ function save(){
   lsSet('trail', S.trail?'1':'0'); lsSet('trailPct', S.trailPct);
   lsSet('be', S.be?'1':'0'); lsSet('beTrig', S.beTrig); lsSet('beBuf', S.beBuf);
   lsSet('maxOrder', S.maxOrder); lsSet('dailyLoss', S.dailyLoss);
+  lsSet('trendFilter', S.trendFilter?'1':'0'); lsSet('volFilter', S.volFilter?'1':'0');
+  lsSet('volRatio', S.volRatio); lsSet('qlibFactor', S.qlibFactor?'1':'0'); lsSet('qlibMin', S.qlibMin);
   lsSet('crash', S.crash); lsSet('crashWin', S.crashWin); lsSet('rate', S.rate);
   lsSet('days', S.days); lsSet('sStrat', S.sStrat);
   lsSet('eSymbol', S.eSymbol);
@@ -980,6 +1023,87 @@ function roundTick(p, mode){
   return Math.round(p/t)*t;
 }
 function stratOf(key){ return STRATS[key] || STRATS.simons; }
+
+/* ── 진입 필터 (파이썬 trader/filters.py 와 같은 규칙) ───────
+   ① 이평 정배열(20일 > 60일 · 현재가 > 20일선)
+   ② 거래량 20일 평균 × VOLUME_SURGE_RATIO
+   ③ qlib Alpha158 경량 팩터 점수(0~100) ≥ 기준
+   셋 다 통과해야 진입한다. 데이터가 모자라면 그 항목은 보류(통과). */
+var FILTER_MA_SHORT = 20, FILTER_MA_MID = 60, FILTER_LOOKBACK = 20;
+
+function avgTail(arr, n){
+  if (arr.length < n) return null;
+  var s = 0;
+  for (var i = arr.length - n; i < arr.length; i++) s += arr[i];
+  return s / n;
+}
+function scoreCurve(x, scale){
+  if (!isFinite(x) || scale <= 0) return 50;
+  return 50 + 50 * Math.tanh(x / scale);
+}
+function stdevTail(arr, n){
+  if (arr.length < n + 1) return 0;
+  var win = arr.slice(arr.length - (n + 1));
+  var rets = [];
+  for (var i = 1; i < win.length; i++){ if (win[i-1] > 0) rets.push(win[i]/win[i-1] - 1); }
+  if (rets.length < 2) return 0;
+  var mu = rets.reduce(function(a,b){ return a+b; }, 0) / rets.length;
+  var v = rets.reduce(function(a,b){ return a + (b-mu)*(b-mu); }, 0) / (rets.length - 1);
+  return Math.sqrt(Math.max(0, v));
+}
+
+/* 팩터 점수 — 모멘텀 40 · 효율 30 · 레인지 30 */
+function factorScore(hist, histHighs, histLows, price, lookback, minScore){
+  var series = hist.concat([price]);
+  var parts = {}, wsum = 0, acc = 0;
+  var r5 = series.length >= 6 ? price / series[series.length-6] - 1 : null;
+  var r20 = series.length >= 21 ? price / series[series.length-21] - 1 : null;
+  if (r5 !== null && r20 !== null){ parts.momentum = 0.4*scoreCurve(r5,0.03) + 0.6*scoreCurve(r20,0.08); }
+  else if (r5 !== null){ parts.momentum = scoreCurve(r5,0.03); }
+  else if (r20 !== null){ parts.momentum = scoreCurve(r20,0.08); }
+  var vol20 = stdevTail(series, 20);
+  if (vol20 > 0 && r20 !== null){ parts.efficiency = scoreCurve(r20/vol20, 1.2); }
+  else if (series.length >= 22 && vol20 === 0){ parts.efficiency = 50; }
+  var hi = null, lo = null;
+  var hs = histHighs.concat([price]), ls = histLows.concat([price]);
+  var hsW = hs.slice(Math.max(0, hs.length - lookback)), lsW = ls.slice(Math.max(0, ls.length - lookback));
+  if (hsW.length){ hi = Math.max.apply(null, hsW); }
+  if (lsW.length){ lo = Math.min.apply(null, lsW); }
+  if (hi !== null && lo !== null && hi > lo){
+    var pos = Math.max(0, Math.min(1, (price - lo) / (hi - lo)));
+    parts.range = pos * 100;
+  }
+  var W = {momentum:0.4, efficiency:0.3, range:0.3};
+  Object.keys(parts).forEach(function(k){ wsum += W[k]; acc += parts[k]*W[k]; });
+  if (!wsum) return {ok:true, code:'no_data', score:null, parts:{}};
+  var score = Math.max(0, Math.min(100, acc / wsum));
+  return {ok: score >= minScore, code: score >= minScore ? 'factor_pass' : 'factor_fail',
+          score: score, min: minScore, parts: parts, r5: r5, r20: r20, vol20: vol20};
+}
+
+/* 하루 한 번의 진입 판단 — 시가(전일 종가 근처)를 오늘 봉으로 놓는다 */
+function gateDay(openPx, hist, histHighs, histLows, dayVolume, histVols, cfg){
+  var fails = [];
+  if (cfg.trend){
+    var series = hist.concat([openPx]);
+    var maS = avgTail(series, FILTER_MA_SHORT), maM = avgTail(series, FILTER_MA_MID);
+    if (maM !== null){ if (!(openPx > maS && maS > maM)) fails.push('trend'); }
+    else if (maS !== null){ if (!(openPx > maS)) fails.push('trend'); }
+  }
+  if (cfg.volume){
+    var win = histVols.slice(Math.max(0, histVols.length - FILTER_LOOKBACK));
+    if (win.length){
+      var av = win.reduce(function(a,b){ return a+b; }, 0) / win.length;
+      if (av > 0 && dayVolume / av < cfg.volRatio) fails.push('volume');
+    }
+  }
+  var f = null;
+  if (cfg.factor){
+    f = factorScore(hist, histHighs, histLows, openPx, FILTER_LOOKBACK, cfg.qlibMin);
+    if (!f.ok) fails.push('factor');
+  }
+  return { ok: fails.length === 0, fails: fails, factor: f };
+}
 
 /* ════════════════════════════════════════════════
    3. 매수 사다리
@@ -1061,11 +1185,41 @@ function simulate(key, base, perBuy, days, seed, cfg){
   var beBuf = S.beBuf;
   var lossPct = S.dailyLoss;
 
+  /* ── 진입 필터 설정 (cfg 로 끄고 켤 수 있다) ── */
+  var FC = {
+    trend: cfg.trendFilter === undefined ? S.trendFilter : cfg.trendFilter,
+    volume: cfg.volFilter === undefined ? S.volFilter : cfg.volFilter,
+    factor: cfg.qlibFactor === undefined ? S.qlibFactor : cfg.qlibFactor,
+    volRatio: cfg.volRatio === undefined ? S.volRatio : cfg.volRatio,
+    qlibMin: cfg.qlibMin === undefined ? S.qlibMin : cfg.qlibMin
+  };
+  var useFilters = FC.trend || FC.volume || FC.factor;
+
   var equity = 0, peak = 0, mdd = 0, kills = 0, trades = [], daily = [], curve = [0];
   var prevClose = base, prevRange = base * 0.024;
   var plan = null, filled = [], qty = 0, avg = 0, rawInvested = 0, highWater = 0;
   var trailArmed = false, beArmed = false, entryBarTotal = -1, entryDay = 0, totalBars = 0;
   var cooldownUntil = -1, breakoutArmed = true, dayDone = false;
+  var filterBlocks = 0, filterDays = 0, filterDayMark = -1;
+
+  /* ── 사전 일봉: 20·60일선과 20일 거래량 평균을 첫날부터 쓸 수 있게 만든다 ──
+     느리게 오르내리는 추세(AR(1))를 기준가 주변에 엉는다. */
+  var histCloses = [], histHighs = [], histLows = [], histVols = [];
+  if (useFilters){
+    (function preRoll(){
+      var phi = 0.9, scale = Math.max(1e-6, st.vol) * Math.sqrt(1 - phi*phi), x = 0;
+      for (var i = 0; i < FILTER_MA_MID; i++){
+        x = phi * x + gauss(r) * scale;
+        var c = Math.max(100, base * Math.exp(x));
+        histCloses.push(c); histHighs.push(c*1.008); histLows.push(c*0.992);
+      }
+      var raw = [], m = 0;
+      for (var j = 0; j < FILTER_LOOKBACK + 1; j++){ var v = Math.exp(0.4 * gauss(r)); raw.push(v); m += v; }
+      m = m / raw.length;
+      raw.forEach(function(v){ histVols.push(v / m); });
+    })();
+  }
+  var dayVolume = 1, allowedToday = true;
 
   function makePlan(basePrice, dayOpen, range){
     var p = buildPlan(basePrice, key, per, dailyLimit, {dayOpen: dayOpen, prevRange: range, rule: rule});
@@ -1085,6 +1239,14 @@ function simulate(key, base, perBuy, days, seed, cfg){
     filled.push(levelNo);
     if (entryBarTotal < 0){ entryBarTotal = barTotal; entryDay = d; }
     return true;
+  }
+  function tryBuy(levelPrice, levelNo, barTotal){
+    // 필터를 통과했을 때만 산다. 막힌 날은 하루 한 번만 센다
+    if (!allowedToday){
+      if (filterDayMark !== d){ filterDayMark = d; filterBlocks++; filterDays++; }
+      return;
+    }
+    buy(levelPrice, levelNo, barTotal);
   }
   function sell(price, reason, barTotal){
     if (qty <= 0) return;
@@ -1114,6 +1276,14 @@ function simulate(key, base, perBuy, days, seed, cfg){
     var open = Math.max(100, prevClose * (1 + gauss(r) * 0.0045));
     var vol = st.vol * (0.85 + 0.3 * r());
     var theta = st.rev;
+    dayVolume = 1;
+    if (FC.volume) dayVolume = Math.exp(0.4 * gauss(r)) * (r() < 0.10 ? 1.8 : 1.0);
+    allowedToday = true;
+    if (useFilters){
+      var gd = gateDay(open, histCloses, histHighs, histLows, dayVolume, histVols, FC);
+      allowedToday = gd.ok;
+    }
+    filterDayMark = -1;
     var anchor = (qty > 0 && plan) ? plan.base : open;
     var runningHigh = open;
     var cur = open;
@@ -1159,7 +1329,7 @@ function simulate(key, base, perBuy, days, seed, cfg){
       if (key === 'breakout'){
         var target = levels[0].price;
         if (price <= target * 0.999) breakoutArmed = true;
-        if (breakoutArmed && filled.indexOf(1) < 0 && price >= target) buy(target, 1, totalBars);
+        if (breakoutArmed && filled.indexOf(1) < 0 && price >= target) tryBuy(target, 1, totalBars);
       } else if (key === 'mahaseven'){
         if (!filled.length && runningHigh > plan.base * 1.001){
           plan = makePlan(runningHigh, open, prevRange);
@@ -1169,18 +1339,25 @@ function simulate(key, base, perBuy, days, seed, cfg){
         for (var a = 0; a < levels.length; a++){
           if (price <= levels[a].price && filled.indexOf(levels[a].n) < 0){ hitM = levels[a]; break; }
         }
-        if (hitM && runningHigh >= open * 1.004 && per * (filled.length + 1) <= dailyLimit) buy(hitM.price, hitM.n, totalBars);
+        if (hitM && runningHigh >= open * 1.004 && per * (filled.length + 1) <= dailyLimit) tryBuy(hitM.price, hitM.n, totalBars);
       } else {
         var hitS = null;
         for (var b2 = 0; b2 < levels.length; b2++){
           if (price <= levels[b2].price && filled.indexOf(levels[b2].n) < 0){ hitS = levels[b2]; break; }
         }
-        if (hitS && per * (filled.length + 1) <= dailyLimit) buy(hitS.price, hitS.n, totalBars);
+        if (hitS && per * (filled.length + 1) <= dailyLimit) tryBuy(hitS.price, hitS.n, totalBars);
       }
     }
 
     if (qty > 0 && (closeEod || d === days)) sell(lastPrice, 'CLOSE', totalBars);
     if (qty === 0) plan = null;
+
+    if (useFilters){
+      histCloses.push(lastPrice);
+      histHighs.push(Math.max(open, runningHigh));
+      histLows.push(Math.min(open, runningHigh, lastPrice));
+      histVols.push(dayVolume);
+    }
 
     curve.push(Math.round(equity));
     peak = Math.max(peak, equity);
@@ -1207,14 +1384,17 @@ function simulate(key, base, perBuy, days, seed, cfg){
     payoff: (wins.length && losses.length) ? (gw / wins.length) / (gl / losses.length) : (wins.length ? 99 : 0),
     kills: kills, curve: curve, daily: daily, journal: trades,
     best: daily.reduce(function(a,x){ return Math.max(a, x.pnl); }, 0),
-    worst: daily.reduce(function(a,x){ return Math.min(a, x.pnl); }, 0)
+    worst: daily.reduce(function(a,x){ return Math.min(a, x.pnl); }, 0),
+    filters: { trend: FC.trend, volume: FC.volume, factor: FC.factor,
+               volRatio: FC.volRatio, qlibMin: FC.qlibMin },
+    filterBlocks: filterBlocks, filterDays: filterDays
   };
 }
 
-function multiPath(key, base, perBuy, days, paths){
+function multiPath(key, base, perBuy, days, paths, cfg){
   paths = paths || 15;
   var out = [];
-  for (var i = 0; i < paths; i++) out.push(simulate(key, base, perBuy, days, 1000 + i*37));
+  for (var i = 0; i < paths; i++) out.push(simulate(key, base, perBuy, days, 1000 + i*37, cfg));
   var byRet = out.slice().sort(function(a,b){ return a.ret - b.ret; });
   var rets = byRet.map(function(x){ return x.ret; });
   function q(p){ return rets[Math.min(rets.length-1, Math.max(0, Math.round((rets.length-1)*p)))]; }
@@ -1227,11 +1407,30 @@ function multiPath(key, base, perBuy, days, paths){
 }
 
 var CACHE = {};
+function shadowSig(key, days, base){
+  var parts = [key, days, S.base, S.perBuy, S.daily, S.drop, S.tranches, S.tp, S.sl, S.hold,
+               S.closeEod, S.trail, S.trailPct, S.be, S.beTrig, S.beBuf, S.dailyLoss, S.strat];
+  if (base) parts = parts.concat([S.trendFilter, S.volFilter, S.volRatio, S.qlibFactor, S.qlibMin]);
+  return (base || 'nofilter') + '|' + parts.join('|');
+}
 function shadowData(key, days){
-  var sig = [key, days, S.base, S.perBuy, S.daily, S.drop, S.tranches, S.tp, S.sl, S.hold,
-             S.closeEod, S.trail, S.trailPct, S.be, S.beTrig, S.beBuf, S.dailyLoss, S.strat].join('|');
+  var sig = shadowSig(key, days, 'filters');
   if (!CACHE[sig]) CACHE[sig] = multiPath(key, S.base, S.perBuy, days, 15);
   return CACHE[sig];
+}
+/* 필터를 모두 끈 같은 경로 — '필터가 무엇을 바꾸는가' 비교용 */
+function shadowDataOff(key, days){
+  var sig = shadowSig(key, days, null);
+  if (!CACHE[sig]) CACHE[sig] = multiPath(key, S.base, S.perBuy, days, 15,
+    {trendFilter:false, volFilter:false, qlibFactor:false});
+  return CACHE[sig];
+}
+function filterLabelOf(){
+  var on = [];
+  if (S.trendFilter) on.push('추세');
+  if (S.volFilter) on.push('거래량');
+  if (S.qlibFactor) on.push('팩터');
+  return on.length ? on.join(' · ') : '꺼짐';
 }
 
 /* ════════════════════════════════════════════════
@@ -1419,7 +1618,8 @@ function renderDash(){
     { ok:false, t:'실제 주문은 PC/도커 엔진', d:'<span class="mono">DRY_RUN=true</span> · <span class="mono">TOSS_LIVE_ORDERS=false</span> 기본 잠금' },
     { ok:true, t:'토스증권 Open API 스펙 반영', d:'OAuth2 · X-Tossinvest-Account · 지정가 주문 · 429 백오프' },
     { ok:S.rate >= 0.1, t:'API rate limit', d:'요청 간 ' + S.rate.toFixed(2) + '초 ≈ ' + (1/Math.max(S.rate,0.05)).toFixed(1) + '회/초' },
-    { ok:plan.qty > 0, t:'1회 주문 한도', d:won(S.maxOrder) + (plan.qty ? ' · 1차 ' + plan.levels[0].qty + '주' : ' · 1주도 못 삽니다') }
+    { ok:plan.qty > 0, t:'1회 주문 한도', d:won(S.maxOrder) + (plan.qty ? ' · 1차 ' + plan.levels[0].qty + '주' : ' · 1주도 못 삽니다') },
+    { ok:(S.trendFilter || S.volFilter || S.qlibFactor), t:'진입 필터', d:filterLabelOf() + ' · 가상 ' + S.days + '일 중 ' + res.filterDays + '일 진입 차단' }
   ];
   $('sysStatus').innerHTML = sys.map(function(x){
     return '<div class="checkitem"><span class="ic ' + (x.ok?'ok':'warn') + '">' + (x.ok?'✓':'!') + '</span><div><div class="t">' + x.t + '</div><div class="d">' + x.d + '</div></div></div>';
@@ -1437,7 +1637,10 @@ function renderDash(){
     $('planMini').innerHTML = '<div class="tw"><table><thead><tr><th>차수</th><th>가격</th><th>하락</th><th>수량</th><th>금액</th></tr></thead><tbody>' + rows2 + '</tbody></table></div>' +
       '<div class="hr"></div><div class="row just"><span class="muted">평균 단가</span><b class="mono">' + won(plan.avg) + '</b></div>' +
       '<div class="row just" style="margin-top:4px"><span class="muted">익절 / 손절</span><b class="mono"><span class="up">' + fmt(plan.target) + '</span> / <span class="down">' + (plan.stop?fmt(plan.stop):'—') + '</span></b></div>' +
-      '<div class="row just" style="margin-top:4px"><span class="muted">총 투입</span><b class="mono">' + won(plan.invested) + '</b></div>';
+      '<div class="row just" style="margin-top:4px"><span class="muted">총 투입</span><b class="mono">' + won(plan.invested) + '</b></div>' +
+      '<div class="row just" style="margin-top:6px"><span class="muted">진입 조건</span><b class="mono" style="font-size:11px;text-align:right">' +
+        (S.trendFilter ? '20&gt;60일선 ' : '') + (S.volFilter ? '거래량×' + S.volRatio.toFixed(1) + ' ' : '') +
+        (S.qlibFactor ? '팩터' + S.qlibMin + '점' : '') + ((S.trendFilter||S.volFilter||S.qlibFactor) ? '' : '없음(전부 꺼짐)') + '</b></div>';
   }
 }
 
@@ -1482,8 +1685,22 @@ function renderStrategy(){
   $('f-trail').checked = S.trail;
   $('f-be').checked = S.be;
   $('f-closeeod').checked = S.closeEod;
+  $('f-trend').checked = S.trendFilter;
+  $('f-vol').checked = S.volFilter;
+  $('f-qlib').checked = S.qlibFactor;
+  $('f-volratio').value = S.volRatio;
+  $('f-qlibmin').value = S.qlibMin;
   fillRange($('f-drop')); fillRange($('f-tp')); fillRange($('f-sl'));
   fillRange($('f-trailpct')); fillRange($('f-betrig')); fillRange($('f-bebuf'));
+  fillRange($('f-volratio')); fillRange($('f-qlibmin'));
+  $('volRatioVal').textContent = S.volRatio.toFixed(1) + '배';
+  $('volRatioLabel').textContent = S.volRatio.toFixed(1);
+  $('qlibMinVal').textContent = S.qlibMin + '점';
+  $('qlibMinLabel').textContent = S.qlibMin;
+  $('volWrap').className = 'field' + (S.volFilter ? '' : ' dim');
+  $('qlibWrap').className = 'field' + (S.qlibFactor ? '' : ' dim');
+  $('filterRight').textContent = filterLabelOf();
+  $('filterRight').className = 'right' + ((S.trendFilter||S.volFilter||S.qlibFactor) ? '' : ' warn');
 
   $('baseFmt').textContent = won(S.base);
   $('perBuyFmt').textContent = won(S.perBuy);
@@ -1538,6 +1755,16 @@ function renderStrategy(){
     return '<div class="row just" style="padding:6px 0;border-bottom:1px solid var(--line2);font-size:12.5px"><span class="muted">' + r[0] + '</span><b class="mono ' + r[2] + '">' + r[1] + '</b></div>';
   }).join('');
 
+  // 필터 통과율 — 같은 가상 경로에서 며칠이나 열렸는지
+  var fd = shadowData(S.strat, 20).typical;
+  var passDays = Math.max(0, 20 - fd.filterDays);
+  var passPct = Math.round(passDays / 20 * 100);
+  $('filterPass').innerHTML =
+    '<div class="row just" style="font-size:12px;padding:5px 0;border-top:1px solid var(--line2)">' +
+      '<span class="muted">가상 20일 중 진입 가능일</span>' +
+      '<b class="mono ' + (passPct < 20 ? 'warn' : passPct > 50 ? 'ok' : '') + '">' + passDays + '일 (' + passPct + '%)</b></div>' +
+    '<div class="row just" style="font-size:11.5px;color:var(--sub)"><span>사다리에 닿았지만 막힌 날</span><span>' + fd.filterDays + '일</span></div>';
+
   var notes = diagnostics();
   $('planNotes').innerHTML = notes.length
     ? notes.map(function(n){ return '<div class="note warn"><span class="ic">!</span><div>' + n + '</div></div>'; }).join('')
@@ -1573,6 +1800,8 @@ function diagnostics(){
   if (S.sl <= 0 && !S.trail && !S.be) out.push('손절·트레일링·본전 보호가 모두 꺼져 있습니다. 손실이 제한되지 않습니다.');
   if (S.rate < 0.1) out.push('API 요청 간격이 0.1초 미만입니다. 429에 걸릴 수 있습니다.');
   if (S.dailyLoss <= 0) out.push('일일 손실 한도가 0입니다. -3%처럼 값을 넣으세요.');
+  if (!S.trendFilter && !S.volFilter && !S.qlibFactor) out.push('진입 필터가 모두 꺼져 있습니다. 하락 추세·한산한 장에서도 그대로 삽니다.');
+  if (S.volFilter && S.volRatio < 1) out.push('거래량 배수가 1.0 미만입니다. 평균보다 적은 거래량도 통과합니다.');
   return out;
 }
 
@@ -1611,6 +1840,27 @@ function renderShadow(){
       '<td class="' + cls + '">' + (t.pnl/res.capital*100).toFixed(1) + '%<span class="sm">자본 대비</span></td></tr>';
   }).join('');
   $('shadowJournal').innerHTML = rows || '<tr><td colspan="6" class="muted">이 설정에서는 거래가 없었습니다.</td></tr>';
+
+  // 진입 필터 효과 — 같은 경로를 켜고/끄고
+  var offM = shadowDataOff(key, S.days);
+  var onT = multi.list.reduce(function(a,x){ return a + x.trades; }, 0) / multi.list.length;
+  var offT = offM.list.reduce(function(a,x){ return a + x.trades; }, 0) / offM.list.length;
+  $('filterEffRight').textContent = filterLabelOf() + ' · ' + S.days + '일 15경로';
+  function effRow(label, on, off, good){
+    var cls = (on === off) ? 'flat' : ((good === 'down') ? (on < off ? 'ok' : 'warn') : (on > off ? 'ok' : 'warn'));
+    return '<div class="row just" style="padding:6px 0;border-bottom:1px solid var(--line2);font-size:12px">' +
+      '<span class="muted">' + label + '</span>' +
+      '<b class="mono"><span style="opacity:.55">' + off + '</span> → <span class="' + cls + '">' + on + '</span></b></div>';
+  }
+  var blockedAvg = multi.list.reduce(function(a,x){ return a + x.filterDays; }, 0) / multi.list.length;
+  var zeroOn = multi.list.filter(function(x){ return x.trades === 0; }).length;
+  $('filterEffect').innerHTML =
+    effRow('거래 건수 (경로 평균)', onT.toFixed(1), offT.toFixed(1), 'down') +
+    effRow('수익률 (중앙값)', pct(multi.median,2), pct(offM.median,2), 'up') +
+    effRow('승률 (중앙값)', res.winRate.toFixed(0) + '%', offM.typical.winRate.toFixed(0) + '%', 'up') +
+    effRow('최대 낙폭 (중앙값)', '−' + res.mddPct.toFixed(1) + '%', '−' + offM.typical.mddPct.toFixed(1) + '%', 'down') +
+    '<div class="row just" style="padding:6px 0;font-size:11.5px;color:var(--sub)"><span>' + S.days + '일 중 진입 차단(평균)</span><span>' + blockedAvg.toFixed(0) + '일</span></div>' +
+    (zeroOn ? '<div class="note warn" style="margin-top:8px"><span class="ic">!</span><div>' + zeroOn + '/15 경로에서 필터가 <b>모든 진입을 막았습니다.</b> 기준을 낮추거나(팩터 점수·거래량 배수) 필터 하나를 끄면 거래가 살아납니다.</div></div>' : '');
 
   // 경로 분포
   var list = multi.list.map(function(x){ return x.ret; }).sort(function(a,b){ return a-b; });
@@ -1718,6 +1968,9 @@ function renderRisk(){
     ['하루 투입 한도', won(S.daily)],
     ['일일 손실 킬스위치', '−' + S.dailyLoss.toFixed(1) + '%'],
     ['급락 감지', '−' + S.crash.toFixed(1) + '% / ' + S.crashWin + '분 → 10분 매수 금지'],
+    ['상승 추세 필터', S.trendFilter ? '20일선 > 60일선 위' : '꺼짐'],
+    ['거래량 급증 필터', S.volFilter ? '20일 평균 × ' + S.volRatio.toFixed(1) : '꺼짐'],
+    ['qlib 팩터 점수', S.qlibFactor ? S.qlibMin + '점 이상' : '꺼짐'],
     ['트레일링 스탑', S.trail ? '고점 −' + S.trailPct.toFixed(1) + '%' : '꺼짐'],
     ['본전 보호', S.be ? '+' + S.beTrig.toFixed(1) + '% → 평단 +' + S.beBuf.toFixed(1) + '%' : '꺼짐'],
     ['가격 이상치', '현재가 ±30% 벗어나면 거부'],
@@ -1769,6 +2022,24 @@ function envText(){
     'MAX_HOLD_MINUTES=' + S.hold,
     'BREAKOUT_K=0.5',
     'PULLBACK_PCT=1.0',
+    '',
+    '# ── 진입 필터 ① 상승 추세 (이평선 정배열) ──',
+    'TREND_FILTER_ENABLED=' + (S.trendFilter ? 'true' : 'false'),
+    'TREND_MA_SHORT=20',
+    'TREND_MA_MID=60',
+    'TREND_MA_LONG=150',
+    '',
+    '# ── 진입 필터 ② 거래량 급증 (20일 평균 대비) ──',
+    'VOLUME_FILTER_ENABLED=' + (S.volFilter ? 'true' : 'false'),
+    'VOLUME_SURGE_RATIO=' + S.volRatio.toFixed(1),
+    'VOLUME_LOOKBACK_DAYS=20',
+    '',
+    '# ── 진입 필터 ③ qlib 팩터 점수 (Alpha158 경량판) ──',
+    'QLIB_FACTOR_ENABLED=' + (S.qlibFactor ? 'true' : 'false'),
+    'QLIB_MIN_SCORE=' + S.qlibMin,
+    '',
+    '# 일봉 재조회 간격(초)',
+    'FILTER_CACHE_SECONDS=300',
     '',
     '# ── 트레일링 · 본전 보호 ──',
     'TRAILING_STOP=' + (S.trail ? 'true' : 'false'),
@@ -1988,6 +2259,27 @@ function bind(){
     S.beBuf = parseFloat(this.value); fillRange(this); CACHE = {}; save();
     $('beBufVal').textContent = (S.beBuf>=0?'+':'') + S.beBuf.toFixed(1) + '%'; $('beBufLabel').textContent = S.beBuf.toFixed(1) + '%';
     renderStrategy(); renderRisk(); renderEnv();
+  });
+
+  // 진입 필터
+  $('f-trend').addEventListener('change', function(){
+    S.trendFilter = this.checked; CACHE = {}; save(); renderStrategy(); renderDash(); renderShadow(); renderEnv();
+  });
+  $('f-vol').addEventListener('change', function(){
+    S.volFilter = this.checked; CACHE = {}; save(); renderStrategy(); renderDash(); renderShadow(); renderEnv();
+  });
+  $('f-qlib').addEventListener('change', function(){
+    S.qlibFactor = this.checked; CACHE = {}; save(); renderStrategy(); renderDash(); renderShadow(); renderEnv();
+  });
+  $('f-volratio').addEventListener('input', function(){
+    S.volRatio = parseFloat(this.value); fillRange(this); CACHE = {}; save();
+    $('volRatioVal').textContent = S.volRatio.toFixed(1) + '배'; $('volRatioLabel').textContent = S.volRatio.toFixed(1);
+    renderStrategy(); renderDash(); renderShadow(); renderEnv();
+  });
+  $('f-qlibmin').addEventListener('input', function(){
+    S.qlibMin = parseInt(this.value,10); fillRange(this); CACHE = {}; save();
+    $('qlibMinVal').textContent = S.qlibMin + '점'; $('qlibMinLabel').textContent = S.qlibMin;
+    renderStrategy(); renderDash(); renderShadow(); renderEnv();
   });
 
   // 기간 · 섀도 전략

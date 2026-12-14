@@ -25,7 +25,7 @@ try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
     from .engine import Engine, build_engine, is_market_open
     from .risk import now_kst
     from .shadow import compare, simulate
-    from .strategies import PRESETS, ORDER, build_plan, get_rule
+    from .strategies import PRESETS, ORDER, build_plan, get_rule, plan_warnings
 except ImportError:  # pragma: no cover - 단독 실행 경로
     from config import Settings, mask
     from engine import Engine, build_engine, is_market_open
@@ -183,6 +183,25 @@ def cmd_backtest(s: Settings, days: int = 20, base_override: Optional[int] = Non
     print(f"   승률 {res['win_rate']:.1f}% ({res['wins']}승 {res['losses']}패 / {res['trades']}건) · "
           f"손익비 {res['payoff']:.2f} · MDD {res['mdd_pct']:.2f}%")
     print(f"   킬스위치 작동 {res['kills']}회 · 최고의 날 {res['best_day']:+,}원 · 최악의 날 {res['worst_day']:+,}원")
+    # 필터를 끈 경우와 나란히 — 필터가 무엇을 바꾸는지 보여 준다
+    off = simulate(
+        rule.key, base, s.per_buy_krw, days=days,
+        trend_filter=False, volume_filter=False, factor_filter=False,
+    )
+    f_meta = res.get("filters") or {}
+    if f_meta.get("trend") or f_meta.get("volume") or f_meta.get("factor"):
+        on_off = []
+        if f_meta.get("trend"):
+            on_off.append("추세")
+        if f_meta.get("volume"):
+            on_off.append(f"거래량×{f_meta.get('volume_surge_ratio')}")
+        if f_meta.get("factor"):
+            on_off.append(f"팩터{f_meta.get('factor_min_score')}점")
+        print(f"   [진입 필터 {', '.join(on_off)}] 거래 {off['trades']}건 → {res['trades']}건 · "
+              f"수익 {off['return_pct']:+.2f}% → {res['return_pct']:+.2f}% · "
+              f"진입 막힌 날 {res['filter_days']}일")
+        if res["trades"] == 0 and off["trades"] > 0:
+            print("   → 이 경로에서는 필터가 모든 진입을 막았습니다(필터가 엄격할수록 정상입니다).")
     line()
     print(f"   {'일':<4}{'손익':>12}{'건수':>6}  비고")
     for d in res["daily"][-10:]:
@@ -196,7 +215,10 @@ def cmd_backtest(s: Settings, days: int = 20, base_override: Optional[int] = Non
     if len(s.strategy) and True:
         line()
         print("   세 전략 같은 조건 비교 (20일)")
-        for c in compare(base, s.per_buy_krw, 20):
+        for c in compare(base, s.per_buy_krw, 20,
+                         trend_filter=s.trend_filter_enabled,
+                         volume_filter=s.volume_filter_enabled,
+                         factor_filter=s.qlib_factor_enabled):
             print(f"   · {c['label']:<18} 수익률 {c['return_pct']:+6.2f}%  승률 {c['win_rate']:5.1f}%  "
                   f"MDD {c['mdd_pct']:5.2f}%  거래 {c['trades']}건")
     print()
@@ -210,6 +232,54 @@ def cmd_backtest(s: Settings, days: int = 20, base_override: Optional[int] = Non
     return 0
 
 
+def cmd_signal(s: Settings, base_override: Optional[int] = None) -> int:
+    """지금 이 종목이 필터를 통과하는 자리인가 — 진입 전에 눈으로 확인하는 명령."""
+    try:
+        from .filters import filter_settings, MarketFilter
+    except ImportError:  # pragma: no cover
+        from filters import filter_settings, MarketFilter
+
+    head(f"지금 들어가도 되는 자리인가 — {s.symbol_name}({s.symbol})")
+    fs = filter_settings(s)
+    print(f"   상승 추세 필터 : {'켜짐' if fs['trend_enabled'] else '꺼짐'} "
+          f"({fs['ma_short']}일 > {fs['ma_mid']}일, {fs['ma_long']}일선)")
+    print(f"   거래량 급증 필터: {'켜짐' if fs['volume_enabled'] else '꺼짐'} "
+          f"({fs['lookback']}일 평균 × {fs['volume_surge_ratio']:.1f})")
+    print(f"   qlib 팩터 점수 : {'켜짐' if fs['factor_enabled'] else '꺼짐'} "
+          f"({fs['factor_min_score']:.0f}점 이상)")
+    if not fs["trend_enabled"] and not fs["volume_enabled"] and not fs["factor_enabled"]:
+        print("   → 세 필터가 모두 꺼져 있어 언제나 통과합니다.")
+        return 0
+    if not s.has_credentials:
+        print("   .env 에 키가 없어 실제 일봉을 받을 수 없습니다. --demo 로는 판단할 수 없습니다.")
+        return 1
+
+    try:
+        from .toss_client import TossClient
+    except ImportError:  # pragma: no cover
+        from toss_client import TossClient
+
+    client = TossClient(s.client_id, s.client_secret, s.account_seq, s.base_url,
+                        live_orders=False, min_interval=s.min_request_interval)
+    price = base_override or client.price(s.symbol)
+    mf = MarketFilter(lambda count=0: client.candles(s.symbol, "1d", max(2, int(count or 160))), **fs)
+    d = mf.evaluate(price, force=True)
+    line()
+    print(f"   현재가 {fmt_won(price)}")
+    print(f"   판정   : {d.label()}  ({d.code})")
+    if d.trend_enabled:
+        print(f"   · 추세  : {'통과' if d.trend_ok else '막힘'} — {d.trend_reason}")
+        print(f"            {d.ma_short}일선 {fmt_won(d.ma_short or 0)} · {d.ma_mid}일선 {fmt_won(d.ma_mid or 0)}"
+              + (f" · {d.ma_long}일선 {fmt_won(d.ma_long or 0)}" if d.ma_long else ""))
+    if d.volume_enabled:
+        print(f"   · 거래량: {'통과' if d.volume_ok else '막힘'} — {d.volume_reason}")
+    if d.factor_enabled:
+        print(f"   · 팩터  : {'통과' if d.factor_ok else '막힘'} — {d.factor_reason}")
+    line()
+    print("   ※ 필터는 '신규 진입'만 막습니다. 보유 중이면 익절·손절·청산은 그대로 동작합니다.")
+    return 0 if d.ok else 2
+
+
 def cmd_once(s: Settings, demo: bool = False) -> int:
     engine = build_engine(s, demo=demo)
     snap = engine.cycle(force=demo)
@@ -220,6 +290,9 @@ def cmd_once(s: Settings, demo: bool = False) -> int:
           f"평가 {fmt_won(snap.get('equity', 0))} · 보유 {snap.get('qty', 0)}주")
     print(f"   오늘 손익 {snap.get('day_pnl_pct', 0):+.2f}% · 킬스위치 "
           f"{'작동' if snap.get('risk', {}).get('halted') else '정상'}")
+    flt = snap.get("filters") or {}
+    if flt:
+        print(f"   진입 필터: {flt.get('label', '—')} — {flt.get('reason', '')}")
     for a in snap.get("actions", []) or []:
         print(f"   · {a}")
     for e in snap.get("events", []) or []:
@@ -296,6 +369,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--days", type=int, default=20, help="백테스트 일수 (20 또는 60)")
     p.add_argument("--run", action="store_true", help="자동매매 루프")
     p.add_argument("--once", action="store_true", help="한 사이클만")
+    p.add_argument("--signal", action="store_true", help="지금 필터를 통과하는 자리인지 확인")
     p.add_argument("--status", action="store_true", help="마지막 상태")
     p.add_argument("--reset", action="store_true", help="오늘 상태 초기화")
     p.add_argument("--demo", action="store_true", help="오프라인 가상 시세")
@@ -324,6 +398,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_reset(s)
     if args.once:
         return cmd_once(s, demo=args.demo)
+    if args.signal:
+        return cmd_signal(s, args.base)
     if args.run:
         return cmd_run(s, demo=args.demo, loops=args.loops)
 
@@ -332,6 +408,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     head("Dog 자동매매 v2")
     print("   --check     설정·토스 API 점검")
     print("   --plan      오늘의 매수 사다리")
+    print("   --signal    지금 필터를 통과하는지(추세·거래량·팩터)")
     print("   --backtest  섀도 계좌 20/60일")
     print("   --run       자동매매 시작 (기본 모의)")
     print("   --demo      오프라인 가상 시세로 한 사이클")

@@ -112,6 +112,18 @@ class Settings:
     breakout_k: float = 0.5
     pullback_pct: float = 1.0
 
+    # ── 진입 필터 (상승 추세 · 거래량 급증) ────────────
+    trend_filter_enabled: bool = True    # 이평선 정배열일 때만 신규 진입
+    volume_filter_enabled: bool = True   # 20일 평균 대비 거래량 급증일 때만 진입
+    volume_surge_ratio: float = 1.3      # 거래량 배수 기준
+    volume_lookback_days: int = 20       # 거래량 평균 기간
+    trend_ma_short: int = 20
+    trend_ma_mid: int = 60
+    trend_ma_long: int = 150
+    qlib_factor_enabled: bool = True     # qlib Alpha158 경량 팩터 점수
+    qlib_min_score: float = 55.0         # 이 점수 미만이면 진입 금지 (0~100)
+    filter_cache_seconds: float = 300.0  # 일봉 재조회 간격(초)
+
     # ── 트레일링 스탑 · 본전 보호 ─────────────────────
     trailing: bool = True
     trailing_pct: float = 1.2
@@ -166,6 +178,14 @@ class Settings:
             w.append("분할 차수가 1보다 작습니다. 1차로 맞춥니다.")
         if self.min_request_interval < 0.1:
             w.append("요청 간격이 0.1초 미만입니다. 토스 rate limit(429)에 걸릴 수 있습니다.")
+        if not self.trend_filter_enabled and not self.volume_filter_enabled and not self.qlib_factor_enabled:
+            w.append("상승 추세·거래량·팩터 필터가 모두 꺼져 있습니다. 하락 추세·한산한 장에서도 진입합니다.")
+        if self.volume_filter_enabled and self.volume_surge_ratio < 1.0:
+            w.append("거래량 배수가 1.0 미만입니다. 평균보다 적은 거래량도 통과하니 1.3 이상을 권합니다.")
+        if self.qlib_factor_enabled and not (0 <= self.qlib_min_score <= 100):
+            w.append("팩터 기준 점수가 0~100 밖입니다. 55점 정도를 권합니다.")
+        if self.trend_ma_short >= self.trend_ma_mid:
+            w.append("단기선이 중기선보다 길거나 같습니다. 20일·60일처럼 단기를 짧게 두세요.")
         if self.live_orders:
             w.append("실거래 모드입니다. 실제 계좌에서 주문이 나갑니다.")
         self.warnings = w
@@ -173,6 +193,9 @@ class Settings:
 
     def summary(self) -> List[Tuple[str, str]]:
         """화면·로그에 보여 줄 (항목, 값) 목록 — 비밀은 마스킹."""
+        ma_chain = f"{self.trend_ma_short}일 > {self.trend_ma_mid}일"
+        if self.trend_ma_long:
+            ma_chain += f" + {self.trend_ma_long}일 위"
         return [
             ("TOSS_CLIENT_ID", mask(self.client_id)),
             ("TOSS_CLIENT_SECRET", "설정됨(***)" if self.client_secret else "(없음)"),
@@ -185,6 +208,11 @@ class Settings:
             ("1회 주문 한도", f"{self.per_order_krw:,}원"),
             ("하루 투입 한도", f"{self.daily_limit_krw:,}원"),
             ("일일 손실 한도", f"-{self.daily_loss_limit_pct:.1f}%"),
+            ("상승 추세 필터", f"{str(self.trend_filter_enabled).lower()} ({ma_chain})"),
+            ("거래량 급증 필터", f"{str(self.volume_filter_enabled).lower()} "
+                          f"({self.volume_lookback_days}일 평균 × {self.volume_surge_ratio:.1f})"),
+            ("qlib 팩터 점수", f"{str(self.qlib_factor_enabled).lower()} "
+                          f"({self.qlib_min_score:.0f}점 이상 · 모멘텀40·효율30·레인지30)"),
             ("트레일링 스탑", f"{str(self.trailing).lower()} ({self.trailing_pct:.1f}%)"),
             ("본전 보호", f"{str(self.breakeven).lower()} (+{self.breakeven_trigger_pct:.1f}% → +{self.breakeven_buffer_pct:.1f}%)"),
         ]
@@ -226,6 +254,16 @@ class Settings:
             max_hold_minutes=max(0, _int(get("MAX_HOLD_MINUTES"), 0)),
             breakout_k=_float(get("BREAKOUT_K"), 0.5),
             pullback_pct=_float(get("PULLBACK_PCT"), 1.0),
+            trend_filter_enabled=_bool(get("TREND_FILTER_ENABLED"), True),
+            volume_filter_enabled=_bool(get("VOLUME_FILTER_ENABLED"), True),
+            volume_surge_ratio=max(0.1, _float(get("VOLUME_SURGE_RATIO"), 1.3)),
+            volume_lookback_days=max(2, _int(get("VOLUME_LOOKBACK_DAYS"), 20)),
+            trend_ma_short=max(2, _int(get("TREND_MA_SHORT"), 20)),
+            trend_ma_mid=max(3, _int(get("TREND_MA_MID"), 60)),
+            trend_ma_long=max(0, _int(get("TREND_MA_LONG"), 150)),
+            qlib_factor_enabled=_bool(get("QLIB_FACTOR_ENABLED"), True),
+            qlib_min_score=min(100.0, max(0.0, _float(get("QLIB_MIN_SCORE"), 55.0))),
+            filter_cache_seconds=max(0.0, _float(get("FILTER_CACHE_SECONDS"), 300.0)),
             trailing=_bool(get("TRAILING_STOP"), True),
             trailing_pct=abs(_float(get("TRAILING_PCT"), 1.2)),
             breakeven=_bool(get("BREAKEVEN_PROTECT"), True),

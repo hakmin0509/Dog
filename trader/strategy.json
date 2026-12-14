@@ -9,6 +9,27 @@
   "stop_loss_pct": 5.0,
   "per_buy_krw": 50000,
   "daily_limit_krw": 300000,
+  "entry_filters": {
+    "trend": {
+      "enabled": true,
+      "ma_short": 20,
+      "ma_mid": 60,
+      "ma_long": 150,
+      "_note": "현재가 > 20일선 > 60일선(데이터 충분 시 150일선 위)일 때만 신규 진입"
+    },
+    "volume": {
+      "enabled": true,
+      "surge_ratio": 1.3,
+      "lookback_days": 20,
+      "_note": "오늘 거래량(장중이면 환산)이 20일 평균의 surge_ratio 배 이상일 때만 진입"
+    },
+    "qlib_factor": {
+      "enabled": true,
+      "min_score": 55,
+      "weights": { "momentum": 0.4, "efficiency": 0.3, "range": 0.3 },
+      "_note": "qlib Alpha158 경량판 — 5/20일 모멘텀 · 변동성 대비 효율 · 20일 레인지 위치를 0~100점으로 합산"
+    }
+  },
   "trailing_stop": {
     "enabled": true,
     "percent": 1.2

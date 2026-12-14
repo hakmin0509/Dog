@@ -328,8 +328,10 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(a["trades"], b["trades"])
 
     def test_stats_are_sane(self):
+        # 진입 필터를 끄고 '통계가 망가지지 않는가'만 본다(필터 효과는 test_filters.py)
         for key in ("simons", "mahaseven", "breakout"):
-            r = simulate(key, 72_000, 100_000, days=60, limits=Limits())
+            r = simulate(key, 72_000, 100_000, days=60, limits=Limits(),
+                         trend_filter=False, volume_filter=False, factor_filter=False)
             self.assertGreaterEqual(r["win_rate"], 0)
             self.assertLessEqual(r["win_rate"], 100)
             self.assertGreaterEqual(r["mdd_pct"], 0)

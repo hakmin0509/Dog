@@ -24,6 +24,7 @@ cp .env.example .env          # 윈도우: copy .env.example .env
 #  .env 에 TOSS_CLIENT_ID / TOSS_CLIENT_SECRET 입력
 python bot.py --check         # 토큰·계좌·시세 점검 (주문 없음)
 python bot.py --plan          # 오늘의 매수 사다리
+python bot.py --signal        # 지금 필터(추세·거래량·팩터)를 통과하는 자리인지
 python bot.py --backtest      # 섀도 계좌 20일
 python bot.py --run           # 자동매매 시작 (모의)
 ```
@@ -73,6 +74,27 @@ docker compose run --rm -p 8787:8787 panel   # 상태판 http://127.0.0.1:8787
 여기에 **트레일링 스탑**(고점 대비 -1.2%면 청산)과 **본전 보호**(+1.5% 도달 시 평단 +0.2% 아래로는 안 팔림),
 **장 마감 전 정리**(마감 10분 전)가 옵션으로 붙습니다. 셋 다 `.env` 로 끄고 켤 수 있습니다.
 
+### 3-1. 진입 필터 — 사기 전에 자리를 봅니다
+
+세 필터를 **모두 통과할 때만** 신규 진입하고, 청산은 막지 않습니다.
+
+| 필터 | 환경변수 (기본값) | 규칙 |
+|---|---|---|
+| 상승 추세 (이평선 정배열) | `TREND_FILTER_ENABLED=true` · `TREND_MA_SHORT=20` `TREND_MA_MID=60` `TREND_MA_LONG=150` | 현재가 > 20일선 > 60일선 (일봉이 충분하면 150일선 위) |
+| 거래량 급증 | `VOLUME_FILTER_ENABLED=true` · `VOLUME_SURGE_RATIO=1.3` · `VOLUME_LOOKBACK_DAYS=20` | 오늘 거래량(장중이면 환산) ≥ 20일 평균 × 1.3 |
+| qlib 팩터 점수 | `QLIB_FACTOR_ENABLED=true` · `QLIB_MIN_SCORE=55` | 모멘텀(5·20일) 40 + 변동성 대비 효율 30 + 20일 레인지 위치 30 = 100점 중 55점 이상 |
+
+팩터는 `microsoft/qlib` 의 **Alpha158** 에서 단타에 바로 쓸 수 있는 3개만 뽑아 옮겼습니다(`filters.py`).
+일봉은 `FILTER_CACHE_SECONDS`(기본 300초) 동안 재사용해 토스 429를 줄입니다.
+일봉이 모자라거나 조회가 실패하면 **막지 않고 '판단 보류(통과)'** 로 두고 이유를 남깁니다.
+
+```bash
+python bot.py --signal        # 통과/차단과 사유, 이평선 값, 거래량 배수, 팩터 점수를 보여 줍니다
+```
+
+> 세 필터를 다 켜면 진입이 크게 줄어듭니다(가상 20일 거래 9.8건 → 3.7건). `--backtest` 는 필터 켬/끔을
+> 나란히 출력합니다. 진입이 너무 없으면 `QLIB_MIN_SCORE` 를 낮추거나 필터 하나를 끄세요.
+
 ---
 
 ## 4. 안전장치 — 무엇이 막아 주나
@@ -84,6 +106,9 @@ docker compose run --rm -p 8787:8787 panel   # 상태판 http://127.0.0.1:8787
 | 하루 투입 한도 | 300,000원 | 누적 투입이 넘으면 그날 매수 중지 |
 | 일일 손실 킬스위치 | -3% | 하루 시작 자산 대비 -3% → 신규 매수 정지 + 보유 청산 |
 | 급락 감지 | 5분 -3% | 그 뒤 10분간 신규 매수 금지 |
+| 상승 추세 필터 | 20일선 > 60일선 위 | 역배열·하락 구간 신규 진입 차단 |
+| 거래량 급증 필터 | 20일 평균 × 1.3 | 거래량 없는 가짜 돌파 차단 |
+| qlib 팩터 점수 | 55점 이상 | 모멘텀·효율·레인지 점수 미달이면 진입 차단 |
 | 가격 이상치 | ±30% | 현재가와 동떨어진 지정가 거부 |
 | rate limit 방어 | 요청 간 0.15초 | 429면 Retry-After/백오프로 최대 4회 |
 | 중복 주문 방지 | 같은 칸 5초 | 연타·재시작 중복 전송 차단 |
@@ -110,9 +135,10 @@ python bot.py --backtest --days 60
 
 ```
 trader/
-  bot.py           명령줄 (--check/--plan/--backtest/--run/--once/--status/--reset/--demo)
+  bot.py           명령줄 (--check/--plan/--signal/--backtest/--run/--once/--status/--reset/--demo)
   engine.py        사이클: 시세 → 리스크 게이트 → 주문 → 기록
   risk.py          킬스위치·한도·트레일링·본전·급락
+  filters.py       진입 필터 (추세·거래량·qlib 팩터 점수)
   strategies.py    전략 3종·호가단위·사다리 계산
   shadow.py        섀도 계좌 시뮬레이션
   toss_client.py   토스 Open API (OAuth2·계좌·시세·캔들·잔고·주문)

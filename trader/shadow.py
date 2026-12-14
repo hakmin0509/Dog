@@ -17,17 +17,24 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 try:  # 패키지 실행과 단독 실행을 모두 지원
+    from .filters import evaluate
     from .risk import Limits
     from .strategies import Rule, build_plan, get_rule
 except ImportError:  # pragma: no cover - 단독 실행 경로
+    from filters import evaluate
     from risk import Limits
     from strategies import Rule, build_plan, get_rule
 
 BARS_PER_DAY = 78          # 09:00~15:30 을 5분봉 78개로 본다
 SESSION_MINUTES = 390
+
+PRE_ROLL_DAYS = 60         # 20·60일선을 첫날부터 그릴 수 있게 미리 만드는 일봉 수
+PRE_ROLL_VOLUME_DAYS = 21  # 거래량 20일 평균용 사전 이력
+SIM_SESSION_END = datetime(2026, 1, 2, 15, 30)   # 장 마감 시점 고정값(장중 환산을 끄기 위해)
 
 REASON_LABEL = {
     "TP": "익절",
@@ -66,6 +73,31 @@ def _gauss(rng: random.Random) -> float:
     return rng.gauss(0.0, 1.0)
 
 
+def _pre_roll_prices(rng: random.Random, base_price: float, vol: float, drift: float,
+                     days: int = PRE_ROLL_DAYS) -> List[float]:
+    """필터가 쓸 과거 일봉을 만든다.
+
+    느리게 오르내리는 추세(AR(1), 하루 변동성 vol)를 기준가 주변에 얹는다. 무작정
+    기준가에서 출발하는 랜덤워크를 쓰면 '기준가가 60일 최저점' 처럼 굳어져 필터가
+    늘 막히거나 늘 열린다. AR(1) 이면 정배열·역배열 구간이 자연스럽게 번갈아 온다.
+    """
+    phi = 0.9                       # 느린 추세(반감기 약 7일)
+    scale = max(1e-6, float(vol)) * math.sqrt(max(1e-9, 1 - phi * phi))
+    out: List[float] = []
+    x = 0.0
+    for _ in range(max(1, days)):
+        x = phi * x + _gauss(rng) * scale
+        out.append(max(100.0, float(base_price) * math.exp(x)))
+    return out
+
+
+def _pre_roll_volumes(rng: random.Random, days: int = PRE_ROLL_VOLUME_DAYS) -> List[float]:
+    """거래량 이력 — 평균 1.0 으로 맞춘 상대값(비율만 쓰므로 단위는 없다)."""
+    raw = [math.exp(0.4 * _gauss(rng)) for _ in range(max(1, days))]
+    avg = sum(raw) / len(raw)
+    return [v / avg for v in raw] if avg > 0 else [1.0] * len(raw)
+
+
 def simulate(
     strategy: str = "simons",
     base_price: float = 26_000,
@@ -77,6 +109,14 @@ def simulate(
     slippage_bps: float = 5.0,
     limits: Optional[Limits] = None,
     close_at_session_end: Optional[bool] = None,
+    trend_filter: Optional[bool] = None,
+    volume_filter: Optional[bool] = None,
+    factor_filter: Optional[bool] = None,
+    volume_surge_ratio: float = 1.3,
+    factor_min_score: float = 55.0,
+    filter_lookback: int = 20,
+    ma_short: int = 20,
+    ma_mid: int = 60,
 ) -> Dict[str, Any]:
     rule: Rule = get_rule(strategy)
     limits = limits or Limits(
@@ -120,6 +160,57 @@ def simulate(
     breakout_armed = True
     day_done = False             # 단타: 하루 한 사이클
 
+    # ── 진입 필터 (엔진과 같은 규칙) ────────────────
+    use_trend = True if trend_filter is None else bool(trend_filter)
+    use_volume = True if volume_filter is None else bool(volume_filter)
+    use_factor = True if factor_filter is None else bool(factor_filter)
+    use_filters = use_trend or use_volume or use_factor
+    hist_closes: List[float] = []
+    hist_vols: List[float] = []
+    hist_highs: List[float] = []
+    hist_lows: List[float] = []
+    if use_filters:
+        hist_closes = _pre_roll_prices(rng, base_price, rule.sim_vol, rule.sim_drift)[:-1]
+        hist_vols = _pre_roll_volumes(rng)
+        # 일봉에 고저가가 없으니 종가 주변1% 범위로 만들어 둔다(레인지 팩터용)
+        hist_highs = [c * 1.008 for c in hist_closes]
+        hist_lows = [c * 0.992 for c in hist_closes]
+    filter_blocks = 0
+    filter_days = set()
+    day_volume = 1.0
+    allowed_today = True
+    blocked_counted = False
+
+    def gate(ref_price: float) -> tuple:
+        """(통과 여부, 코드) — 엔진과 **같은 filters.evaluate** 를 일봉으로 돌린다.
+
+        일봉 복기라 '그날 시가'(전일 종가 근처)를 오늘 봉으로 놓는다. 실제 엔진은 장중
+        현재가로 판단한다. 장중 눌림마다 이평선이 흔들려 판단이 바뀌는 것을 막기 위한
+        구분이고, 화면에도 그렇게 적어 둔다.
+        """
+        if not use_filters:
+            return True, "off"
+        rows = [
+            {"open": hist_closes[i], "high": hist_highs[i], "low": hist_lows[i],
+             "close": hist_closes[i], "volume": hist_vols[i] if i < len(hist_vols) else 0.0}
+            for i in range(len(hist_closes))
+        ]
+        rows.append({"open": ref_price, "high": ref_price, "low": ref_price,
+                     "close": ref_price, "volume": day_volume})
+        d = evaluate(
+            rows, ref_price,
+            trend_enabled=use_trend,
+            volume_enabled=use_volume,
+            factor_enabled=use_factor,
+            volume_surge_ratio=volume_surge_ratio,
+            factor_min_score=factor_min_score,
+            lookback=filter_lookback,
+            ma_short=ma_short,
+            ma_mid=ma_mid,
+            now=SIM_SESSION_END,   # 하루가 끝난 봉으로 본다(장중 환산 없음)
+        )
+        return d.ok, d.code
+
     def buy(level_price: float, level_no: int, bar_total: int) -> bool:
         nonlocal qty, avg, high_water, entry_bar_total, trailing_armed, be_armed, entry_day, raw_invested, cost_total
         qty_add = max(0, int(per_buy_krw // level_price))
@@ -143,6 +234,17 @@ def simulate(
             entry_bar_total = bar_total
             entry_day = d
         return True
+
+    def try_buy(level_price: float, level_no: int, bar_total: int) -> bool:
+        """필터를 통과했을 때만 산다. 막힌 날은 하루 한 번만 센다."""
+        nonlocal filter_blocks, blocked_counted
+        if not allowed_today:
+            if not blocked_counted:
+                blocked_counted = True
+                filter_blocks += 1
+                filter_days.add(d)
+            return False
+        return buy(level_price, level_no, bar_total)
 
     def sell(price: float, reason: str, bar_total: int) -> None:
         nonlocal qty, avg, equity, day_pnl, day_trades, high_water, trailing_armed, be_armed, entry_bar_total, cooldown_until_bar, breakout_armed, raw_invested, cost_total, day_done
@@ -192,9 +294,15 @@ def simulate(
         day_trades = 0
         halted = False
         day_done = False
+        blocked_counted = False
         open_px = max(100.0, prev_close * (1 + _gauss(rng) * 0.0045))
         vol = rule.sim_vol * (0.85 + 0.3 * rng.random())
         theta = rule.sim_reversion
+        # 오늘의 거래량(상대값) — 가끔 1.8배 수준의 거래량이 붙는다(급증일)
+        if use_volume:
+            day_volume = math.exp(0.4 * _gauss(rng)) * (1.8 if rng.random() < 0.10 else 1.0)
+        # 필터는 하루 한 번 — 시가(전일 종가 근처)를 오늘 봉으로 놓고 본다
+        allowed_today, block_code = gate(open_px) if use_filters else (True, "off")
 
         prices: List[float] = []
         running_high = open_px
@@ -262,7 +370,7 @@ def simulate(
                 if price <= target * 0.999:
                     breakout_armed = True       # 돌파선 아래로 내려와야 다시 볼 수 있다
                 if breakout_armed and 1 not in filled and price >= target:
-                    buy(target, levels[0].n, total_bars)
+                    try_buy(target, levels[0].n, total_bars)
             elif rule.key == "mahaseven":
                 # 고점이 올라가면 사다리도 따라 올린다 (눌림목 = '지금 고점'에서 -1%, -2%)
                 if qty == 0 and not filled and plan and running_high > plan.base_price * 1.001:
@@ -277,19 +385,26 @@ def simulate(
                 if hit and running_high >= open_px * 1.004:
                     lv = hit[0]
                     if per_buy_krw * (len(filled) + 1) <= limits.daily_limit_krw or not filled:
-                        buy(lv.price, lv.n, total_bars)
+                        try_buy(lv.price, lv.n, total_bars)
             else:
                 hit = [l for l in levels if price <= l.price and l.n not in filled]
                 if hit:
                     lv = hit[0]          # 가장 가까운(위) 칸부터 채운다
                     if per_buy_krw * (len(filled) + 1) <= limits.daily_limit_krw or not filled:
-                        buy(lv.price, lv.n, total_bars)
+                        try_buy(lv.price, lv.n, total_bars)
 
         # 장 마감 청산 — 단타 전략은 여기서 정리, 평균회귀는 다음 날로 넘길 수 있다
         if qty > 0 and (close_eod or d == days):
             sell(prices[-1], "CLOSE", total_bars)
         if qty == 0:
             plan = None
+
+        # 오늘 봉을 이력에 쌓는다 — 내일의 이평선·거래량 평균·레인지가 된다
+        if use_filters:
+            hist_closes.append(prices[-1])
+            hist_highs.append(max([open_px] + prices))
+            hist_lows.append(min([open_px] + prices))
+            hist_vols.append(day_volume)
 
         curve.append(equity)
         peak = max(peak, equity)
@@ -344,15 +459,40 @@ def simulate(
         "journal": [t.as_dict() for t in trades],
         "capped": plan.capped if plan else False,
         "close_eod": close_eod,
+        "filters": {
+            "trend": use_trend,
+            "volume": use_volume,
+            "factor": use_factor,
+            "volume_surge_ratio": round(volume_surge_ratio, 2) if use_volume else None,
+            "factor_min_score": round(factor_min_score, 1) if use_factor else None,
+            "lookback": filter_lookback,
+            "ma_short": ma_short,
+            "ma_mid": ma_mid,
+        },
+        "filter_blocks": filter_blocks,
+        "filter_days": len(filter_days),
         "disclaimer": "가상 경로 시뮬레이션 — 실제 시세·수익 예측이 아닙니다.",
     }
 
 
-def compare(base_price: float = 26_000, per_buy_krw: int = 50_000, days: int = 20) -> List[Dict[str, Any]]:
+def compare(
+    base_price: float = 26_000,
+    per_buy_krw: int = 50_000,
+    days: int = 20,
+    trend_filter: Optional[bool] = None,
+    volume_filter: Optional[bool] = None,
+    factor_filter: Optional[bool] = None,
+    volume_surge_ratio: float = 1.3,
+    factor_min_score: float = 55.0,
+) -> List[Dict[str, Any]]:
     """세 전략을 같은 조건으로 돌려 비교한다(추천 근거)."""
     out = []
     for key in ("simons", "mahaseven", "breakout"):
-        res = simulate(key, base_price=base_price, per_buy_krw=per_buy_krw, days=days)
+        res = simulate(
+            key, base_price=base_price, per_buy_krw=per_buy_krw, days=days,
+            trend_filter=trend_filter, volume_filter=volume_filter, factor_filter=factor_filter,
+            volume_surge_ratio=volume_surge_ratio, factor_min_score=factor_min_score,
+        )
         out.append(
             {
                 "strategy": key,
@@ -362,6 +502,7 @@ def compare(base_price: float = 26_000, per_buy_krw: int = 50_000, days: int = 2
                 "mdd_pct": res["mdd_pct"],
                 "trades": res["trades"],
                 "payoff": res["payoff"],
+                "filter_blocks": res["filter_blocks"],
             }
         )
     return out
@@ -373,13 +514,22 @@ def multi_path(
     per_buy_krw: int = 50_000,
     days: int = 20,
     paths: int = 20,
+    trend_filter: Optional[bool] = None,
+    volume_filter: Optional[bool] = None,
+    factor_filter: Optional[bool] = None,
+    volume_surge_ratio: float = 1.3,
+    factor_min_score: float = 55.0,
 ) -> Dict[str, Any]:
     """시드를 바꿔 여러 번 돌린 분포 — 한 번의 운으로 판단하지 않기 위해.
 
     돌려주는 값: 중앙값 경로, 수익 시나리오 수, 수익률 분위(25/50/75%).
     """
     results = [
-        simulate(strategy, base_price, per_buy_krw, days=days, seed=1000 + i * 37)
+        simulate(
+            strategy, base_price, per_buy_krw, days=days, seed=1000 + i * 37,
+            trend_filter=trend_filter, volume_filter=volume_filter, factor_filter=factor_filter,
+            volume_surge_ratio=volume_surge_ratio, factor_min_score=factor_min_score,
+        )
         for i in range(max(1, paths))
     ]
     rets = sorted(r["return_pct"] for r in results)
@@ -401,5 +551,7 @@ def multi_path(
         "worst": round(min(rets), 2),
         "median_win_rate": round(sorted(r["win_rate"] for r in results)[n // 2], 1),
         "median_mdd": round(sorted(r["mdd_pct"] for r in results)[n // 2], 2),
+        "median_trades": round(sorted(r["trades"] for r in results)[n // 2], 1),
+        "filter_blocks": sum(r["filter_blocks"] for r in results),
         "typical": typical,
     }
