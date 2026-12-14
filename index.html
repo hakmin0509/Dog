@@ -1312,9 +1312,11 @@ function drawLadder(svg, plan){
   var plotR = W - R;
   var s = '';
 
-  // 수익/손실 구간
+  // 사다리 끝(마지막 매수 지점) 이후를 수익/손실 구간으로 칠한다
+  var stepX = Math.min(26, (plotR - L - 40) / Math.max(1, buys.length));
+  var endX = L + 6 + stepX * Math.max(1, buys.length);
   if (plan.qty > 0){
-    var x0 = L + 8 + Math.max(1, buys.length) * 12;
+    var x0 = endX;
     s += '<rect x="' + x0.toFixed(0) + '" y="' + y(plan.target).toFixed(1) + '" width="' + (plotR - x0).toFixed(0) +
          '" height="' + Math.abs(y(plan.avg) - y(plan.target)).toFixed(1) + '" fill="var(--up)" opacity=".10" rx="3"/>';
     if (plan.stop) s += '<rect x="' + x0.toFixed(0) + '" y="' + y(plan.avg).toFixed(1) + '" width="' + (plotR - x0).toFixed(0) +
@@ -1337,7 +1339,6 @@ function drawLadder(svg, plan){
   }
 
   // 매수 계단
-  var stepX = Math.min(26, (plotR - L - 40) / Math.max(1, buys.length));
   var x = L + 6, prevY = y(plan.base);
   var d = 'M ' + x + ' ' + prevY.toFixed(1);
   buys.forEach(function(l, i){
@@ -1351,11 +1352,10 @@ function drawLadder(svg, plan){
 
   // 익절 경로
   if (plan.qty > 0){
-    var endX = plotR - 6;
-    s += '<path d="M ' + x.toFixed(1) + ' ' + prevY.toFixed(1) + ' L ' + endX + ' ' + y(plan.target).toFixed(1) +
+    var tipX = plotR - 8;
+    s += '<path d="M ' + x.toFixed(1) + ' ' + prevY.toFixed(1) + ' L ' + tipX + ' ' + y(plan.target).toFixed(1) +
          '" stroke="var(--up)" stroke-width="2" stroke-dasharray="6 4" fill="none" stroke-linecap="round"/>';
-    s += '<circle cx="' + endX + '" cy="' + y(plan.target).toFixed(1) + '" r="4" fill="var(--up)"/>';
-    s += '<text x="' + endX + '" y="' + (y(plan.target) + 14).toFixed(1) + '" font-size="8.5" fill="var(--up)" text-anchor="end">+' + S.tp.toFixed(1) + '%</text>';
+    s += '<circle cx="' + tipX + '" cy="' + y(plan.target).toFixed(1) + '" r="4" fill="var(--up)"/>';
   }
   svg.innerHTML = s;
 }
