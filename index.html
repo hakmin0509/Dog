@@ -599,7 +599,7 @@
 
             <div class="card">
               <h2><span class="n">H</span>다종목 스캐너 <span class="right" id="scanMeta">—</span></h2>
-              <p class="lead" style="margin-bottom:10px">한 종목만 보지 않고 관심종목 <b>기본 50종목</b>(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 16개 섹터, 2026-12-14 종가 기준 5만 원 이하)을 훑어, 아래 세 필터를 통과한 종목 중 <b>qlib 팩터 1등</b>으로 진입합니다. <b>보유 중이면 스캔하지 않습니다</b> — 그 종목의 익절·손절·트레일링이 우선입니다.</p>
+              <p class="lead" style="margin-bottom:10px">한 종목만 보지 않고 관심종목 <b>기본 50종목</b>(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 15개 섹터, 2026-12-14 종가 기준 5만 원 이하)을 훑어, 아래 세 필터를 통과한 종목 중 <b>qlib 팩터 1등</b>으로 진입합니다. <b>보유 중이면 스캔하지 않습니다</b> — 그 종목의 익절·손절·트레일링이 우선입니다.</p>
 
               <div class="switchrow" style="padding-top:0">
                 <div><div class="t">다종목 스캐너 <span class="mono" style="font-size:10px;color:var(--sub)">SCANNER_ENABLED</span></div><div class="d" id="scanDesc">끄면 <b id="scanFixed">대한전선</b> 한 종목만 봅니다</div></div>
@@ -985,7 +985,7 @@ var SYMBOLS = [
 var FEE_BPS = 1.5, TAX_BPS = 15, SLIP_BPS = 5;
 
 /* 다종목 스캐너 기본 관심종목 50종목 — 2026-12-14 종가 기준, 1회 5만 원으로 1주 이상 살 수 있는
-   유동성 종목(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 16개 섹터).
+   유동성 종목(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 15개 섹터).
    base 는 표시용 기준가(가상 시세의 마지막 종가)입니다. 파이썬 엔진의 trader/scanner.py DEFAULT_WATCHLIST 와
    같은 목록·같은 종가를 씁니다 — 한쪽을 고치면 다른 쪽도 함께 고치세요. */
 var WATCH_DEFAULT = [
