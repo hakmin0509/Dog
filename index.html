@@ -1668,7 +1668,7 @@ function scanRowsHtml(data, cols){
   }
   return data.rows.map(function(r){
     var hl = r.rank === 1 ? ' style="background:var(--accent-weak)"' : '';
-    var rankTxt = r.rank ? (r.rank === 1 ? '1★' : String(r.rank)) : '—';
+    var rankTxt = r.rank ? (r.rank === 1 ? (cols > 6 ? '1★' : '<span class="badge acc">1등</span>') : String(r.rank)) : '—';
     var cells = '<td class="mono">' + rankTxt + '</td>' +
       '<td>' + escHtml(r.name) + '<span class="sm">' + r.code + '</span></td>' +
       '<td class="mono">' + fmt(r.price) + '</td>' +
