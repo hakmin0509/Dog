@@ -24,7 +24,7 @@ try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
     from .config import Settings, mask
     from .engine import Engine, build_engine, is_market_open
     from .risk import now_kst
-    from .shadow import compare, simulate
+    from .shadow import compare, multi_path, simulate
     from .strategies import PRESETS, ORDER, build_plan, get_rule, plan_warnings
 except ImportError:  # pragma: no cover - 단독 실행 경로
     from config import Settings, mask
@@ -172,7 +172,14 @@ def cmd_plan(s: Settings, base_override: Optional[int] = None) -> int:
 def cmd_backtest(s: Settings, days: int = 20, base_override: Optional[int] = None) -> int:
     base = base_override or s.base_price or 26_000
     rule = get_rule(s.strategy)
-    multi = multi_path(rule.key, base_price=base, per_buy_krw=s.per_buy_krw, days=days, paths=20)
+    multi = multi_path(
+        rule.key, base_price=base, per_buy_krw=s.per_buy_krw, days=days, paths=20,
+        trend_filter=s.trend_filter_enabled,
+        volume_filter=s.volume_filter_enabled,
+        factor_filter=s.qlib_factor_enabled,
+        volume_surge_ratio=s.volume_surge_ratio,
+        factor_min_score=s.qlib_min_score,
+    )
     res = multi["typical"]
     head(f"섀도 계좌 {days}일 — {rule.emoji} {rule.label}")
     print(f"   자본 {fmt_won(res['capital'])} · 대표 경로 누적 손익 {res['equity']:+,}원 "
