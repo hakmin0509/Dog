@@ -196,3 +196,9 @@ agent/tests/artifacts/
 # Prerendered docs pages (written by wiki/scripts/prerender_docs.mjs at deploy time)
 wiki/docs/latest/
 wiki/docs/zh/
+
+# ── Dog 자동매매 v2 (토스 단타 엔진) ──
+trader/.env
+trader/state/
+state/
+*.log

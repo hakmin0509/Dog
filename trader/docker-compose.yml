@@ -1,0 +1,44 @@
+# Dog 자동매매 v2 — 도커로 돌리기
+#   1) cp .env.example .env  후 값 입력
+#   2) docker compose run --rm trader --check     (연결 점검)
+#   3) docker compose up -d trader                (자동매매 시작 · 기본은 모의 실행)
+#   4) docker compose logs -f trader              (기록 보기)
+#   5) docker compose run --rm -p 8787:8787 panel (상태판 http://127.0.0.1:8787)
+services:
+  trader:
+    build: .
+    image: dog-trader:2
+    container_name: dog-trader
+    command: ["--run"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      STATE_DIR: /app/state
+      DRY_RUN: "true"            # 실제 주문은 .env 에서 직접 풀어야 합니다
+      TOSS_LIVE_ORDERS: "false"
+      TZ: Asia/Seoul
+    volumes:
+      - ./state:/app/state       # 상태·일지는 호스트에 남겨 재시작해도 이어집니다
+    restart: unless-stopped
+    stop_grace_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+  panel:
+    build: .
+    image: dog-trader:2
+    container_name: dog-panel
+    entrypoint: ["python", "server.py", "--host", "0.0.0.0", "--port", "8787"]
+    profiles: ["panel"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      STATE_DIR: /app/state
+      TZ: Asia/Seoul
+    volumes:
+      - ./state:/app/state:ro
+    ports:
+      - "127.0.0.1:8787:8787"
+    restart: unless-stopped
