@@ -1,0 +1,45 @@
+# Supported launch locales follow the application language selector.
+report_locales: [en, zh-CN, ja, ko, ar, fa, es, de, pt-BR, id, tr]
+
+# Labels for generated Markdown. English is supplied when a translation is unavailable.
+report_labels:
+  unverified: {en: Unverified, zh-cn: 未核实}
+  backtest_not_executed: {en: Backtest not executed, zh-cn: 回测未执行}
+  gaps: {en: Gaps, zh-cn: 未完成项}
+  no_contribution: {en: No specialist completed a delegated step., zh-cn: 尚无研究员完成受托任务。}
+
+# Market OHLC units where the feed's quote currency is instrument metadata.
+market_price_units:
+  "^TNX": percent
+
+default_model_budgets:
+  # Per-request overhead for deployments without a matching calibration.
+  input_overhead: 1024
+  role: {output_tokens: 8000}
+  report: {output_tokens: 16000}
+
+model_budgets:
+  custom:
+    deepseek-v4-1-flash-261017:
+      # 2026-12-12 UTC: 60 requests, min(bytes - input_tokens) = 204,
+      # max(input_tokens / bytes) = 0.534635, max input = 18,929.
+      # Data: docs/fleet/desk/ab-final/budget_calibration.jsonl
+      input_calibration:
+        id: deepseek-v4-1-flash-261017-20261212
+        endpoint_sha256: cf241555f7ba3b0018801f05de0dc172e875406cbb8085336d201ce2ccb1759e
+        overhead: 379
+      # A growing review prompt in r3 used 1,038 more input tokens than estimated.
+      input_reservation_margin: 0.10
+      role: {output_tokens: 15842}
+      # FIX-R6 L08 (8ec09799): the report call stopped at 16,000 output tokens,
+      # 15,536 of them reasoning. Doubled; the endpoint's own output limit is unverified.
+      report: {output_tokens: 32768}
+
+# Independent authoring call, before any research starts.
+composition:
+  output_tokens: 8192
+  total_tokens: 24000
+  timeout_seconds: 90
+  max_roles: 10
+  # Most recent eligible generated plans per runtime. Zero disables reuse.
+  reuse_entries: 64
