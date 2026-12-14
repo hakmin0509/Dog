@@ -78,7 +78,7 @@ def _float(value: Optional[str], default: float) -> float:
 def _watchlist(value: Optional[str]) -> List[WatchItem]:
     """WATCHLIST 값 → 관심종목 목록.
 
-    · 값이 없으면(None) 기본 관심종목 15개를 쓴다.
+    · 값이 없으면(None) 기본 관심종목 50개를 쓴다.
     · 값이 있으면 **그 값만** 신뢰한다 — `WATCHLIST=` 처럼 비워 두면 목록이 비고,
       스캐너는 TOSS_SYMBOL 한 종목만 보는 예전 방식으로 돌아간다(끄는 방법).
     """
@@ -146,7 +146,7 @@ class Settings:
     # 끄면 예전처럼 TOSS_SYMBOL 한 종목만 본다.
     scanner_enabled: bool = True
     watchlist: List[WatchItem] = field(default_factory=default_watchlist)
-    scan_interval_seconds: float = 120.0  # 스캔 주기(초). 낮추면 신선하지만 호출이 늘어난다
+    scan_interval_seconds: float = 180.0  # 스캔 주기(초). 낮추면 신선하지만 호출이 늘어난다
     scan_request_interval: float = 0.15   # 종목 사이 rate-limit 간격(초)
 
     # ── 트레일링 스탑 · 본전 보호 ─────────────────────
@@ -216,6 +216,14 @@ class Settings:
                      "TOSS_SYMBOL 한 종목만 봅니다.")
         if self.scanner_enabled and self.watchlist and self.scan_interval_seconds < 30:
             w.append("스캔 주기가 30초 미만입니다. 종목 수만큼 호출이 늘어 토스 429에 걸릴 수 있습니다.")
+        if self.scanner_enabled and self.watchlist and self.scan_request_interval > 0:
+            one_round = len(self.watchlist) * self.scan_request_interval
+            if one_round > max(1.0, self.scan_interval_seconds * 0.5):
+                w.append(
+                    f"관심종목 {len(self.watchlist)}개를 {self.scan_request_interval:.2f}초 간격으로 훑으면 한 바퀴 "
+                    f"{one_round:.1f}초입니다. 스캔 주기 {self.scan_interval_seconds:.0f}초의 절반을 넘어 "
+                    "쉬는 시간 없이 계속 호출하니 주기를 늘리거나 종목을 줄이세요."
+                )
         if self.scan_request_interval < 0.1:
             w.append("스캔 종목 간격이 0.1초 미만입니다. 토스 rate limit(429)에 걸릴 수 있습니다.")
         if self.live_orders:
@@ -316,7 +324,7 @@ class Settings:
             filter_cache_seconds=max(0.0, _float(get("FILTER_CACHE_SECONDS"), 300.0)),
             scanner_enabled=_bool(get("SCANNER_ENABLED"), True),
             watchlist=_watchlist(get("WATCHLIST")),
-            scan_interval_seconds=max(0.0, _float(get("SCAN_INTERVAL_SECONDS"), 120.0)),
+            scan_interval_seconds=max(0.0, _float(get("SCAN_INTERVAL_SECONDS"), 180.0)),
             scan_request_interval=max(0.05, _float(get("SCAN_REQUEST_INTERVAL"), 0.15)),
             trailing=_bool(get("TRAILING_STOP"), True),
             trailing_pct=abs(_float(get("TRAILING_PCT"), 1.2)),

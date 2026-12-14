@@ -501,7 +501,7 @@ class Engine:
     def cycle(self, force: bool = False) -> Dict[str, Any]:
         now = now_kst()
         # 다종목 스캔 — 보유가 없고 장중일 때만. 1등 종목이 지금 종목과 다르면 갈아탄다.
-        # (장이 닫혀 있으면 15종목 × 시세·일봉을 받을 이유가 없다 — 호출만 낭비된다)
+        # (장이 닫혀 있으면 50종목 × 시세·일봉을 받을 이유가 없다 — 호출만 낭비된다)
         if self.scanner is not None and not self.risk.halted and \
                 (force or not self.s.market_hours_only or is_market_open(now)):
             self._maybe_scan(now, force=force)
