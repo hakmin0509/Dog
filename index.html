@@ -845,6 +845,7 @@ python bot.py --status</pre>
                   <pre class="code">python -m pip install -r requirements.txt
 python bot.py --check
 python bot.py --plan
+python bot.py --signal
 python bot.py --backtest --days 60</pre>
                 </li>
                 <li><b>모의 실행 → 실전</b> — 먼저 <span class="mono">--run</span> 으로 하루, 그다음 소액 실전
@@ -2341,7 +2342,7 @@ function bind(){
   $('copyEnv').addEventListener('click', function(){ copyText(envText(), '.env 내용을 복사했습니다'); });
   $('downloadEnv').addEventListener('click', function(){ download('.env', envText()); });
   $('copyCmd').addEventListener('click', function(){
-    copyText('cd trader\npython -m pip install -r requirements.txt\npython bot.py --check\npython bot.py --plan\npython bot.py --backtest --days 60\npython bot.py --run', 'PC 실행 명령을 복사했습니다');
+    copyText('cd trader\npython -m pip install -r requirements.txt\npython bot.py --check\npython bot.py --plan\npython bot.py --signal\npython bot.py --backtest --days 60\npython bot.py --run', 'PC 실행 명령을 복사했습니다');
   });
 
   // 시계
