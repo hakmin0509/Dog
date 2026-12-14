@@ -1286,6 +1286,7 @@ function simulate(key, base, perBuy, days, seed, cfg){
     filterDayMark = -1;
     var anchor = (qty > 0 && plan) ? plan.base : open;
     var runningHigh = open;
+    var runningLow = open;
     var cur = open;
     var lastPrice = open;
 
@@ -1304,6 +1305,7 @@ function simulate(key, base, perBuy, days, seed, cfg){
       var price = cur; lastPrice = price;
       totalBars++;
       runningHigh = Math.max(runningHigh, price);
+      runningLow = Math.min(runningLow, price);
 
       if (!halted && lossPct > 0 && dayPnl <= -capital * lossPct / 100){ halted = true; kills++; }
 
@@ -1355,7 +1357,7 @@ function simulate(key, base, perBuy, days, seed, cfg){
     if (useFilters){
       histCloses.push(lastPrice);
       histHighs.push(Math.max(open, runningHigh));
-      histLows.push(Math.min(open, runningHigh, lastPrice));
+      histLows.push(Math.min(open, runningLow, lastPrice));
       histVols.push(dayVolume);
     }
 
@@ -1860,7 +1862,8 @@ function renderShadow(){
   $('filterEffect').innerHTML =
     effRow('거래 건수 (경로 평균)', onT.toFixed(1), offT.toFixed(1), 'down') +
     effRow('수익률 (중앙값)', pct(multi.median,2), pct(offM.median,2), 'up') +
-    effRow('승률 (중앙값)', res.winRate.toFixed(0) + '%', offM.typical.winRate.toFixed(0) + '%', 'up') +
+    effRow('승률 (중앙값)', res.trades ? res.winRate.toFixed(0) + '%' : '—',
+           offM.typical.trades ? offM.typical.winRate.toFixed(0) + '%' : '—', 'up') +
     effRow('최대 낙폭 (중앙값)', '−' + res.mddPct.toFixed(1) + '%', '−' + offM.typical.mddPct.toFixed(1) + '%', 'down') +
     '<div class="row just" style="padding:6px 0;font-size:11.5px;color:var(--sub)"><span>' + S.days + '일 중 진입 차단(평균)</span><span>' + blockedAvg.toFixed(0) + '일</span></div>' +
     (zeroOn ? '<div class="note warn" style="margin-top:8px"><span class="ic">!</span><div>' + zeroOn + '/15 경로에서 필터가 <b>모든 진입을 막았습니다.</b> 기준을 낮추거나(팩터 점수·거래량 배수) 필터 하나를 끄면 거래가 살아납니다.</div></div>' : '');
