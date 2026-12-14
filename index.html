@@ -1585,6 +1585,8 @@ function renderDash(){
   var problems = diagnostics();
   if (plan.qty === 0){
     b.innerHTML = '<div class="note risk" style="margin:0 0 12px"><span class="ic">!</span><div><b>이 설정으로는 1주도 살 수 없습니다.</b> ' + fmt(S.base) + '원짜리 종목에 1회 ' + fmt(S.perBuy) + '원은 모자랍니다. 1회 금액을 올리거나 더 낮은 가격대 종목을 고르세요.</div></div>';
+  } else if (res.trades === 0 && (S.trendFilter || S.volFilter || S.qlibFactor)){
+    b.innerHTML = '<div class="note" style="margin:0 0 12px"><span class="ic">i</span><div><b>이 기간에는 진입 필터를 통과한 자리가 없어 거래가 0건입니다.</b> 규칙이 막은 것이니 오류가 아닙니다. 필터를 하나 끄거나(전략 설계 → G) 팩터 기준·거래량 배수를 낮추면 거래가 생깁니다 — 아래 <b>섀도 계좌 → 05 진입 필터 효과</b>에 켬/끔 비교가 있습니다.</div></div>';
   } else if (res.kills > 0){
     b.innerHTML = '<div class="note warn" style="margin:0 0 12px"><span class="ic">!</span><div><b>가상 경로에서 킬스위치가 ' + res.kills + '번 작동했습니다.</b> 하루 손실 −' + S.dailyLoss.toFixed(1) + '% 에 닿아 그날 매매를 멈춘 날이 있었습니다. 손실 한도가 실제로 작동하는지 확인하는 것이 이 화면의 목적입니다.</div></div>';
   } else if (problems.length){
@@ -1613,7 +1615,10 @@ function renderDash(){
       '<td>' + fmt(t.exit) + '</td>' +
       '<td class="' + cls + '">' + (t.pnl>0?'+':'') + fmt(t.pnl) + '<span class="sm">' + pct(t.pnlPct,2) + '</span></td></tr>';
   }).join('');
-  $('journalBody').innerHTML = rows || '<tr><td colspan="5" class="muted">이 설정에서는 거래가 없었습니다.</td></tr>';
+  var emptyMsg = (S.trendFilter || S.volFilter || S.qlibFactor)
+    ? '진입 필터를 통과한 자리가 없어 거래가 0건입니다. 필터를 끄면 거래가 생깁니다.'
+    : '이 설정에서는 거래가 없었습니다.';
+  $('journalBody').innerHTML = rows || '<tr><td colspan="5" class="muted">' + emptyMsg + '</td></tr>';
 
   // 시스템 상태
   var sys = [
@@ -1845,7 +1850,10 @@ function renderShadow(){
       '<td>' + t.qty + '</td><td class="' + cls + '">' + (t.pnl>0?'+':'') + fmt(t.pnl) + '<span class="sm">' + pct(t.pnlPct,2) + '</span></td>' +
       '<td class="' + cls + '">' + (t.pnl/res.capital*100).toFixed(1) + '%<span class="sm">자본 대비</span></td></tr>';
   }).join('');
-  $('shadowJournal').innerHTML = rows || '<tr><td colspan="6" class="muted">이 설정에서는 거래가 없었습니다.</td></tr>';
+  var emptyMsg2 = (multi.typical.filterDays > 0)
+    ? '이 경로에서는 진입 필터가 모든 진입을 막았습니다(차단 ' + multi.typical.filterDays + '일). 필터를 하나 끄면 거래가 생깁니다.'
+    : '이 설정에서는 거래가 없었습니다.';
+  $('shadowJournal').innerHTML = rows || '<tr><td colspan="6" class="muted">' + emptyMsg2 + '</td></tr>';
 
   // 진입 필터 효과 — 같은 경로를 켜고/끄고
   var offM = shadowDataOff(key, S.days);
