@@ -172,7 +172,7 @@ class FactorScoreTests(unittest.TestCase):
     def test_uptrend_scores_high(self):
         rows = make_candles(60, 20_000, 1.01)
         price = rows[-1]["close"]
-        f = factor_score(rows[:-1] + [], price, 20, 55.0)
+        f = factor_score(rows, price, 20, 55.0)
         self.assertIsNotNone(f["score"])
         self.assertGreaterEqual(f["score"], 55.0, f)
         self.assertTrue(f["ok"])

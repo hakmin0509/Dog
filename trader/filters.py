@@ -277,6 +277,8 @@ def factor_score(
     """
     closes, _vols = split_candles(candles)
     series = [c for c in closes if c > 0]
+    if series:
+        series = series[:-1]          # 오늘 봉은 진행 중 — 종가는 현재가로 대신 쓴다
     if not series:
         return {"ok": True, "code": "no_data", "score": None, "reason": "일봉 없음 — 팩터 판단 보류(통과)",
                 "parts": {}, "r5": None, "r20": None, "vol20": None, "pos": None, "used": []}

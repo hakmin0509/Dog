@@ -190,9 +190,13 @@ def simulate(
         """
         if not use_filters:
             return True, "off"
+        # 거래량 이력은 종가보다 짧다 — 뒤(최근)를 맞춰 붙인다. 앞쪽은 0으로 두어도
+        # 20일 평균 창은 항상 실제 거래량으로 채워진다.
+        offset = len(hist_closes) - len(hist_vols)
         rows = [
             {"open": hist_closes[i], "high": hist_highs[i], "low": hist_lows[i],
-             "close": hist_closes[i], "volume": hist_vols[i] if i < len(hist_vols) else 0.0}
+             "close": hist_closes[i],
+             "volume": hist_vols[i - offset] if i >= offset else 0.0}
             for i in range(len(hist_closes))
         ]
         rows.append({"open": ref_price, "high": ref_price, "low": ref_price,
