@@ -777,7 +777,7 @@ python bot.py --status</pre>
                 <button class="btn" id="downloadEnv" type="button">.env 내려받기</button>
                 <button class="btn ghost" id="copyCmd" type="button">실행 명령 복사</button>
               </div>
-              <pre class="code" id="envPreview">—</pre>
+              <pre class="code" id="envPreview" style="max-height:340px; overflow:auto">—</pre>
               <div class="note warn"><span class="ic">!</span><div><b>실주문 잠금은 이 화면에서 풀지 않습니다.</b> 생성되는 <span class="mono">.env</span> 는 항상 <span class="mono">DRY_RUN=true</span>, <span class="mono">TOSS_LIVE_ORDERS=false</span> 입니다. 실전은 파일을 직접 열어 <b>두 줄을 함께</b> 바꿔야 나갑니다.</div></div>
             </div>
 
@@ -1301,48 +1301,61 @@ function drawCurve(svg, values, opts){
 
 /* ── 사다리 그림 ───────────────────────────── */
 function drawLadder(svg, plan){
-  var W = 340, H = 220, L = 10, R = 74, T = 14, B = 24;
-  var prices = plan.levels.filter(function(l){ return !l.skipped; }).map(function(l){ return l.price; });
-  if (plan.stop) prices.push(plan.stop);
-  prices.push(plan.target, plan.base);
-  if (plan.avg) prices.push(plan.avg);
+  var W = 340, H = 220, L = 10, R = 82, T = 16, B = 22;
+  var buys = plan.levels.filter(function(l){ return !l.skipped; });
+  var prices = [plan.base].concat(buys.map(function(l){ return l.price; }));
+  if (plan.qty > 0){ prices.push(plan.avg, plan.target); if (plan.stop) prices.push(plan.stop); }
   var hi = Math.max.apply(null, prices), lo = Math.min.apply(null, prices);
-  var pad = Math.max((hi-lo)*0.16, hi*0.004);
+  var pad = Math.max((hi-lo)*0.18, hi*0.006);
   hi += pad; lo -= pad;
   var y = function(p){ return T + (hi - p) / (hi - lo) * (H - T - B); };
+  var plotR = W - R;
   var s = '';
-  function hline(p, color, dash, label, op, width){
-    var yy = y(p);
-    s += '<line x1="' + L + '" x2="' + (W-R+2) + '" y1="' + yy.toFixed(1) + '" y2="' + yy.toFixed(1) + '" stroke="' + color + '" stroke-width="' + (width||1) + '" stroke-dasharray="' + dash + '" opacity="' + (op||1) + '"/>';
-    s += '<text x="' + (W-R+8) + '" y="' + (yy+3).toFixed(1) + '" font-size="9" fill="' + color + '" opacity="' + (op||1) + '">' + label + '</text>';
-  }
+
   // 수익/손실 구간
   if (plan.qty > 0){
-    s += '<rect x="' + (W*0.62).toFixed(0) + '" y="' + y(plan.target).toFixed(1) + '" width="' + (W-R-W*0.62).toFixed(0) + '" height="' + Math.abs(y(plan.avg)-y(plan.target)).toFixed(1) + '" fill="var(--up)" opacity=".10"/>';
-    if (plan.stop) s += '<rect x="' + (W*0.62).toFixed(0) + '" y="' + y(plan.avg).toFixed(1) + '" width="' + (W-R-W*0.62).toFixed(0) + '" height="' + Math.abs(y(plan.stop)-y(plan.avg)).toFixed(1) + '" fill="var(--down)" opacity=".10"/>';
+    var x0 = L + 8 + Math.max(1, buys.length) * 12;
+    s += '<rect x="' + x0.toFixed(0) + '" y="' + y(plan.target).toFixed(1) + '" width="' + (plotR - x0).toFixed(0) +
+         '" height="' + Math.abs(y(plan.avg) - y(plan.target)).toFixed(1) + '" fill="var(--up)" opacity=".10" rx="3"/>';
+    if (plan.stop) s += '<rect x="' + x0.toFixed(0) + '" y="' + y(plan.avg).toFixed(1) + '" width="' + (plotR - x0).toFixed(0) +
+         '" height="' + Math.abs(y(plan.stop) - y(plan.avg)).toFixed(1) + '" fill="var(--down)" opacity=".10" rx="3"/>';
   }
-  hline(plan.base, 'var(--sub)', '2 3', fmt(plan.base), .7);
+
+  function hline(price, color, dash, label, op, dy){
+    var yy = y(price);
+    s += '<line x1="' + L + '" x2="' + plotR + '" y1="' + yy.toFixed(1) + '" y2="' + yy.toFixed(1) + '" stroke="' + color +
+         '" stroke-width="1" stroke-dasharray="' + dash + '" opacity="' + (op === undefined ? 1 : op) + '"/>';
+    s += '<text x="' + (plotR + 6) + '" y="' + (yy + (dy || 3)).toFixed(1) + '" font-size="9" fill="' + color +
+         '" opacity="' + (op === undefined ? 1 : op) + '">' + label + '</text>';
+  }
+  hline(plan.base, 'var(--sub)', '2 3', fmt(plan.base) + ' 기준', 0.75, 3);
   if (plan.qty > 0){
-    hline(plan.avg, 'var(--accent2)', '', fmt(Math.round(plan.avg)), .9);
-    hline(plan.target, 'var(--up)', '5 3', fmt(plan.target));
-    if (plan.stop) hline(plan.stop, 'var(--down)', '5 3', fmt(plan.stop));
-    if (S.trail) hline(plan.avg * (1 + S.trailPct/100), 'var(--ok)', '3 3', '트레일', .75);
+    hline(plan.avg, 'var(--accent2)', '', fmt(Math.round(plan.avg)) + ' 평단', 0.95, 3);
+    hline(plan.target, 'var(--up)', '5 3', fmt(plan.target) + ' 익절', 1, -4);
+    if (plan.stop) hline(plan.stop, 'var(--down)', '5 3', fmt(plan.stop) + ' 손절', 1, 10);
+    if (S.trail) hline(plan.avg * (1 + S.trailPct/100), 'var(--ok)', '2 4', '트레일', 0.8, -4);
   }
-  // 경로
-  var pts = plan.levels.filter(function(l){ return !l.skipped; });
-  var d = 'M ' + L + ' ' + y(plan.base).toFixed(1);
-  pts.forEach(function(l, i){
-    var xi = L + 12 + (pts.length === 1 ? 0 : i/(pts.length) * (W-L-R) * 0.5);
-    d += ' L ' + xi.toFixed(1) + ' ' + y(l.price).toFixed(1);
-    s += '<circle cx="' + xi.toFixed(1) + '" cy="' + y(l.price).toFixed(1) + '" r="4.2" fill="var(--panel)" stroke="var(--accent)" stroke-width="2"/>';
-    s += '<text x="' + xi.toFixed(1) + '" y="' + (y(l.price)-8).toFixed(1) + '" font-size="8.5" fill="var(--accent2)" text-anchor="middle">' + l.n + '차</text>';
+
+  // 매수 계단
+  var stepX = Math.min(26, (plotR - L - 40) / Math.max(1, buys.length));
+  var x = L + 6, prevY = y(plan.base);
+  var d = 'M ' + x + ' ' + prevY.toFixed(1);
+  buys.forEach(function(l, i){
+    var nx = x + stepX;
+    d += ' L ' + nx.toFixed(1) + ' ' + prevY.toFixed(1) + ' L ' + nx.toFixed(1) + ' ' + y(l.price).toFixed(1);
+    s += '<circle cx="' + nx.toFixed(1) + '" cy="' + y(l.price).toFixed(1) + '" r="4" fill="var(--panel)" stroke="var(--accent)" stroke-width="2"/>';
+    s += '<text x="' + nx.toFixed(1) + '" y="' + (y(l.price) - 8).toFixed(1) + '" font-size="8.5" fill="var(--accent2)" text-anchor="middle">' + l.n + '차</text>';
+    x = nx; prevY = y(l.price);
   });
-  s += '<path d="' + d + '" fill="none" stroke="var(--ink2)" stroke-width="1.5" opacity=".45"/>';
+  s += '<path d="' + d + '" fill="none" stroke="var(--ink2)" stroke-width="1.5" opacity=".5" stroke-linejoin="round"/>';
+
+  // 익절 경로
   if (plan.qty > 0){
-    var lastX = L + 12 + (pts.length <= 1 ? 0 : (pts.length-1)/pts.length * (W-L-R) * 0.5);
-    var endX = W - R - 8;
-    s += '<path d="M ' + lastX.toFixed(1) + ' ' + y(pts[pts.length-1].price).toFixed(1) + ' L ' + endX + ' ' + y(plan.target).toFixed(1) + '" stroke="var(--up)" stroke-width="2" stroke-dasharray="6 4" fill="none"/>';
+    var endX = plotR - 6;
+    s += '<path d="M ' + x.toFixed(1) + ' ' + prevY.toFixed(1) + ' L ' + endX + ' ' + y(plan.target).toFixed(1) +
+         '" stroke="var(--up)" stroke-width="2" stroke-dasharray="6 4" fill="none" stroke-linecap="round"/>';
     s += '<circle cx="' + endX + '" cy="' + y(plan.target).toFixed(1) + '" r="4" fill="var(--up)"/>';
+    s += '<text x="' + endX + '" y="' + (y(plan.target) + 14).toFixed(1) + '" font-size="8.5" fill="var(--up)" text-anchor="end">+' + S.tp.toFixed(1) + '%</text>';
   }
   svg.innerHTML = s;
 }
@@ -1635,7 +1648,8 @@ function renderShadow(){
       '<b class="mono ' + updown(c.r.ret) + '" style="font-size:13px">' + pct(c.r.ret,2) + '</b></div>';
   }).join('') + '<p class="hint">20일 · 1회 ' + fmt(S.perBuy) + '원 기준. 가상 경로이며 성과 비교가 아니라 성격 차이입니다.</p>';
   $('shadowStratSeg').innerHTML = ORDER.map(function(k){
-    return '<button type="button" data-v="' + k + '" aria-pressed="' + (k===S.sStrat?'true':'false') + '">' + STRATS[k].emoji + ' ' + STRATS[k].tag.split(' ')[0] + '</button>';
+    var shortName = {simons:'사이먼스', mahaseven:'마하세븐', breakout:'변동성'}[k];
+    return '<button type="button" data-v="' + k + '" aria-pressed="' + (k===S.sStrat?'true':'false') + '">' + STRATS[k].emoji + ' ' + shortName + '</button>';
   }).join('');
   press($('periodSeg'), String(S.days));
   press($('shadowStratSeg'), S.sStrat);
