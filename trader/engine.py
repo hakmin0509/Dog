@@ -106,6 +106,15 @@ class PaperBroker(Broker):
     def set_price(self, price: float) -> None:
         self._price = float(price)
 
+    def set_symbol(self, symbol: str, name: str = "") -> None:
+        """종목을 바꾼다 — 스캐너가 1등 종목으로 갈아탈 때 쓴다.
+
+        보유 수량·평단은 그대로 둔다(엔진은 보유가 있을 때 스캔하지 않는다).
+        """
+        self.symbol = str(symbol or self.symbol)
+        if name:
+            self.name = name
+
     def quote(self) -> Quote:
         return Quote(price=self._price, prev_close=self._price, prev_range=self._price * 0.02,
                      day_open=self._price)
@@ -189,6 +198,14 @@ class TossBroker(Broker):
         """추세·거래량 필터용 일봉. 하루에 몇 번만 바뀌니 MarketFilter 가 캐시해서 쓴다."""
         return self.client.candles(self.symbol, "1d", max(2, int(count or 160)))
 
+    def set_symbol(self, symbol: str, name: str = "") -> None:
+        """종목 교체 — 스캐너가 고른 종목으로 간다. 모의 체결 장부는 그대로 유지한다."""
+        self.symbol = str(symbol or self.symbol)
+        if name:
+            self.name = name
+        self._paper.symbol = self.symbol
+        self._paper.name = self.name
+
     def position(self) -> Dict[str, float]:
         if self.client.live_orders:
             pos = self.client.position(self.symbol)
@@ -235,6 +252,12 @@ class DemoBroker(PaperBroker):
         self._base = float(base_price)
         self._t0 = time.time()
 
+    def set_symbol(self, symbol: str, name: str = "") -> None:
+        """스캐너가 고른 종목으로 교체 — 데모 경로의 기준가도 그 종목 가격으로 옮긴다."""
+        super().set_symbol(symbol, name)
+        self._base = float(self._price or self._base)
+        self._t0 = time.time()
+
     def quote(self) -> Quote:
         import math
 
@@ -253,6 +276,7 @@ class Engine:
         settings,
         risk: Optional[RiskManager] = None,
         state_dir: Optional[Path] = None,
+        scanner=None,
     ):
         self.broker = broker
         self.s = settings
@@ -287,6 +311,101 @@ class Engine:
         self.filter_decision: Optional[FilterDecision] = None
         self.filter_blocks: int = 0          # 오늘 필터로 막힌 사이클 수
         self._filter_logged: set = set()
+
+        # ── 다종목 스캐너 (관심종목 → 팩터 1등 종목) ──────
+        self.scanner = scanner
+        self.last_scan = None                # 마지막 ScanResult
+        self.scan_error: str = ""
+        self.scan_skipped: str = ""
+        self.scanned_symbol: Optional[str] = None   # 스캐너가 고른 종목이면 BASE_PRICE 를 쓰지 않는다
+        self._scan_at: float = 0.0           # 마지막 스캔 시각(monotonic)
+
+    # ── 스캐너 ──────────────────────────────────────
+    @property
+    def scan_interval(self) -> float:
+        return float(getattr(self.s, "scan_interval_seconds", 120.0) or 0.0)
+
+    def _maybe_scan(self, now: Optional[datetime] = None, force: bool = False):
+        """보유가 없을 때만 관심종목을 훑는다. 보유 중이면 그 종목 관리가 우선이다.
+
+        순서: 주기 확인 → 보유 확인 → 스캔. 주기를 먼저 보는 이유는 20초마다 도는 사이클마다
+        보유 조회(실거래에서는 API 호출)를 하지 않기 위해서다.
+        """
+        if self.scanner is None:
+            return None
+        if not force and self._scan_at and (time.monotonic() - self._scan_at) < self.scan_interval:
+            return self.last_scan
+        try:
+            held = int(self.broker.position().get("qty") or 0)
+        except Exception as e:  # noqa: BLE001 - 보유 조회 실패로 매매를 세우지 않는다
+            log.debug("보유 조회 실패 — 스캔 보류: %s", e)
+            held = 0
+        if held > 0:
+            self.scan_skipped = f"보유 {held}주 — 스캔 보류(그 종목 관리)"
+            self._scan_at = time.monotonic()   # 보유 중에도 주기마다만 확인한다
+            return self.last_scan
+        self.scan_skipped = ""
+        try:
+            res = self.scanner.scan(self.s.per_order_krw, now=now, force=force)
+        except Exception as e:  # noqa: BLE001 - 스캔 실패해도 기존 종목으로 계속 돈다
+            log.warning("다종목 스캔 실패 — 기존 종목으로 계속: %s", e)
+            self.scan_error = str(e)
+            return self.last_scan
+        self._scan_at = time.monotonic()
+        self.scan_error = ""
+        self.last_scan = res
+        if res.winner is not None:
+            self._use_symbol(res.winner)
+        return res
+
+    def _use_symbol(self, cand) -> bool:
+        """스캐너 1등 종목으로 갈아탄다(같은 종목이면 계획을 건드리지 않는다)."""
+        current = str(getattr(self.broker, "symbol", "") or "")
+        if cand.symbol == current:
+            self.s.symbol, self.s.symbol_name = cand.symbol, cand.name or self.s.symbol_name
+            return False
+        setter = getattr(self.broker, "set_symbol", None)
+        if setter is None:
+            log.debug("브로커가 종목 교체를 지원하지 않아 스캔 결과를 반영하지 못했습니다")
+            return False
+        # 모의(데모) 브로커는 시세가 없으니 스캔이 본 가격을 그대로 옮겨 준다. 순서 중요: 가격 먼저.
+        if cand.price > 0 and getattr(self.broker, "mode", "") == "paper":
+            set_price = getattr(self.broker, "set_price", None)
+            if set_price is not None:
+                set_price(cand.price)
+        setter(cand.symbol, cand.name)
+        self.s.symbol = cand.symbol
+        self.s.symbol_name = cand.name or cand.symbol
+        self.scanned_symbol = cand.symbol
+        self.plan = None                     # 새 종목의 사다리를 다시 만든다
+        self.filled_levels = []
+        self.entry_time = None
+        self.filter_decision = None
+        if self.filters is not None:
+            self.filters.reset()             # 캐시된 일봉은 이전 종목 것이다
+        score = f"{cand.factor_score:.0f}점" if cand.factor_score is not None else "—"
+        self.log_trade({"side": "SCAN", "price": round(cand.price, 2), "qty": 0,
+                        "reason": f"다종목 스캔 1등 — {cand.label} 팩터 {score}"})
+        return True
+
+    def scan_state(self) -> Dict[str, Any]:
+        """status.json 에 실을 스캐너 상태 — 순위표 상위 몇 개까지."""
+        if self.scanner is None:
+            return {"enabled": False}
+        res = self.last_scan
+        data: Dict[str, Any] = {
+            "enabled": True,
+            "count": len(getattr(self.scanner, "watchlist", []) or []),
+            "interval_seconds": self.scan_interval,
+            "skipped": self.scan_skipped,
+            "error": self.scan_error,
+        }
+        if res is not None:
+            data.update(res.as_dict(top=5))
+            if res.winner is not None:
+                data["symbol"] = res.winner.symbol
+                data["name"] = res.winner.name
+        return data
 
     # ── 상태 ─────────────────────────────────────────
     @property
@@ -324,6 +443,7 @@ class Engine:
             "filled_levels": self.filled_levels,
             "filters": self.filter_decision.as_dict() if self.filter_decision else self.filter_state(),
             "filter_blocks": self.filter_blocks,
+            "scanner": self.scan_state(),
             "risk": self.risk.status(),
             "api": {"min_interval": self.s.min_request_interval},
         }
@@ -359,7 +479,9 @@ class Engine:
 
     # ── 하루 준비 ────────────────────────────────────
     def prepare_day(self, quote: Quote) -> None:
-        base = float(self.s.base_price or quote.day_open or quote.price)
+        # 스캐너가 고른 종목이면 BASE_PRICE(다른 종목용 값)를 쓰지 않고 그 종목의 당일 시가를 기준으로 삼는다
+        base_from_settings = None if self.scanned_symbol else self.s.base_price
+        base = float(base_from_settings or quote.day_open or quote.price)
         if self.rule.key == "breakout" and quote.prev_range <= 0:
             quote.prev_range = base * 0.02
         self.plan = build_plan(
@@ -378,6 +500,11 @@ class Engine:
     # ── 한 사이클 ────────────────────────────────────
     def cycle(self, force: bool = False) -> Dict[str, Any]:
         now = now_kst()
+        # 다종목 스캔 — 보유가 없고 장중일 때만. 1등 종목이 지금 종목과 다르면 갈아탄다.
+        # (장이 닫혀 있으면 15종목 × 시세·일봉을 받을 이유가 없다 — 호출만 낭비된다)
+        if self.scanner is not None and not self.risk.halted and \
+                (force or not self.s.market_hours_only or is_market_open(now)):
+            self._maybe_scan(now, force=force)
         q = self.broker.quote()
         self.last_quote = q
         price = q.price
@@ -499,11 +626,16 @@ class Engine:
 
 
 def build_engine(settings, demo: bool = False) -> Engine:
-    """설정에 맞는 엔진을 만든다 (demo → 가상, 그 외 → 토스 시세)."""
+    """설정에 맞는 엔진을 만든다 (demo → 가상, 그 외 → 토스 시세).
+
+    `SCANNER_ENABLED=true` 이고 관심종목이 있으면 다종목 스캐너를 함께 붙인다 —
+    보유가 없을 때 관심종목을 훑어 팩터 1등 종목으로 진입한다.
+    """
+    broker: Broker
     if demo or not settings.has_credentials:
-        broker: Broker = DemoBroker(cash=max(settings.daily_limit_krw, 1_000_000),
-                                    base_price=float(settings.base_price or 26_000),
-                                    symbol=settings.symbol, name=settings.symbol_name)
+        broker = DemoBroker(cash=max(settings.daily_limit_krw, 1_000_000),
+                            base_price=float(settings.base_price or 26_000),
+                            symbol=settings.symbol, name=settings.symbol_name)
     else:
         try:
             from .toss_client import TossClient
@@ -520,4 +652,13 @@ def build_engine(settings, demo: bool = False) -> Engine:
             token_cache=settings.state_path("toss_token.json"),
         )
         broker = TossBroker(client, settings.symbol, settings.symbol_name)
-    return Engine(broker, settings, state_dir=Path(settings.state_dir))
+
+    scanner = None
+    if getattr(settings, "scanner_enabled", False) and getattr(settings, "watchlist", None):
+        try:
+            from .scanner import build_scanner
+        except ImportError:  # pragma: no cover
+            from scanner import build_scanner
+
+        scanner = build_scanner(settings, broker, demo=demo)
+    return Engine(broker, settings, state_dir=Path(settings.state_dir), scanner=scanner)

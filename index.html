@@ -431,6 +431,26 @@
               <h2><span class="n">04</span>오늘의 매수 계획<span class="right" id="planRight">—</span></h2>
               <div id="planMini"></div>
             </div>
+
+            <div class="card">
+              <h2><span class="n">05</span>다종목 후보 순위<span class="right" id="dScanMeta">—</span></h2>
+              <div class="switchrow" style="padding-top:0">
+                <div><div class="t">다종목 스캐너 <span class="mono" style="font-size:10px;color:var(--sub)">SCANNER_ENABLED</span></div><div class="d" id="dScanDesc">보유가 없을 때만 관심종목을 훑어 팩터 1등으로 진입</div></div>
+                <label class="sw"><input type="checkbox" id="d-scanner" aria-label="다종목 스캐너"><span></span></label>
+              </div>
+              <div class="field" id="dScanWrap" style="margin-top:10px">
+                <label for="d-watch">관심종목 <span class="v" id="dWatchCount">—</span></label>
+                <div class="inp sm"><input id="d-watch" type="text" autocomplete="off" spellcheck="false" placeholder="001440:대한전선,015760:한국전력" aria-label="관심종목"></div>
+              </div>
+              <div class="tw">
+                <table>
+                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>추세</th><th>거래량</th><th>qlib</th></tr></thead>
+                  <tbody id="dScanBody"><tr><td colspan="6" class="muted">계산 중…</td></tr></tbody>
+                </table>
+              </div>
+              <div id="dScanWinner"></div>
+              <p class="hint">표는 <b>시뮬레이션</b>입니다. 실제 순위는 PC 엔진에서 <span class="mono">python bot.py --scan</span> 으로 확인합니다.</p>
+            </div>
           </div>
         </div>
       </section>
@@ -575,6 +595,32 @@
 
               <div id="filterPass" style="margin-top:4px"></div>
               <div class="note"><span class="ic">i</span><div>필터가 셋 다 켜지면 서로 겹쳐 <b>진입이 크게 줄어듭니다</b>(가상 20일 기준 통과 1~2할). 진입이 너무 없으면 아래 <b>섀도 계좌 → 필터 효과</b>를 보고 기준 점수나 배수를 낮추거나 필터 하나를 끄세요.</div></div>
+            </div>
+
+            <div class="card">
+              <h2><span class="n">H</span>다종목 스캐너 <span class="right" id="scanMeta">—</span></h2>
+              <p class="lead" style="margin-bottom:10px">한 종목만 보지 않고 관심종목을 훑어, 아래 세 필터를 통과한 종목 중 <b>qlib 팩터 1등</b>으로 진입합니다. <b>보유 중이면 스캔하지 않습니다</b> — 그 종목의 익절·손절·트레일링이 우선입니다.</p>
+
+              <div class="switchrow" style="padding-top:0">
+                <div><div class="t">다종목 스캐너 <span class="mono" style="font-size:10px;color:var(--sub)">SCANNER_ENABLED</span></div><div class="d" id="scanDesc">끄면 <b id="scanFixed">대한전선</b> 한 종목만 봅니다</div></div>
+                <label class="sw"><input type="checkbox" id="f-scanner" aria-label="다종목 스캐너"><span></span></label>
+              </div>
+
+              <div class="field" id="scanWrap">
+                <label for="f-watch">관심종목 <span class="v" id="watchCount">—</span></label>
+                <div class="inp"><input id="f-watch" type="text" autocomplete="off" spellcheck="false" placeholder="001440:대한전선,015760:한국전력" aria-label="관심종목"></div>
+                <div class="chips" id="watchChips"></div>
+                <p class="note">종목코드:종목명 을 콤마로 구분합니다. 1회 주문 한도(<b id="scanLimit">—</b>)로 <b>1주라도 살 수 있는 종목만</b> 후보가 됩니다.</p>
+              </div>
+
+              <div class="tw">
+                <table>
+                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>추세</th><th>거래량</th><th>qlib</th><th>판정</th></tr></thead>
+                  <tbody id="scanBody"><tr><td colspan="7" class="muted">계산 중…</td></tr></tbody>
+                </table>
+              </div>
+              <div id="scanWinner"></div>
+              <div class="note"><span class="ic">i</span><div>표의 가격·점수는 브라우저가 만든 <b>가상 시세</b>입니다(같은 종목코드는 언제나 같은 결과). 실제 판단은 PC 엔진이 토스 시세로 합니다 — <span class="mono">python bot.py --scan</span>.</div></div>
             </div>
           </div>
 
@@ -938,12 +984,37 @@ var SYMBOLS = [
 ];
 var FEE_BPS = 1.5, TAX_BPS = 15, SLIP_BPS = 5;
 
+/* 다종목 스캐너 기본 관심종목 — 2026-12-11 종가 기준, 1회 5만 원으로 1주 이상 살 수 있는 유동성 종목.
+   base 는 표시용 기준가(가상 시세의 마지막 종가)입니다. */
+var WATCH_DEFAULT = [
+  {code:'001440', name:'대한전선', base:20350},
+  {code:'034020', name:'두산에너빌리티', base:47750},
+  {code:'010140', name:'삼성중공업', base:15530},
+  {code:'015760', name:'한국전력', base:26500},
+  {code:'003490', name:'대한항공', base:31300},
+  {code:'011200', name:'HMM', base:23800},
+  {code:'035720', name:'카카오', base:30350},
+  {code:'032640', name:'LG유플러스', base:15340},
+  {code:'088350', name:'한화생명', base:3690},
+  {code:'316140', name:'우리금융지주', base:30750},
+  {code:'024110', name:'기업은행', base:18370},
+  {code:'175330', name:'JB금융지주', base:23450},
+  {code:'241560', name:'두산밥캣', base:46400},
+  {code:'047040', name:'대우건설', base:11370},
+  {code:'006800', name:'미래에셋증권', base:24450}
+];
+function watchDefaultText(){
+  return WATCH_DEFAULT.map(function(x){ return x.code + ':' + x.name; }).join(',');
+}
+
 /* ════════════════════════════════════════════════
    1. 상태 (localStorage)
    ════════════════════════════════════════════════ */
 function lsGet(k, d){ try{ var v = localStorage.getItem('dog.v2.'+k); return (v===null||v==='') ? d : v; }catch(e){ return d; } }
 function lsSet(k, v){ try{ localStorage.setItem('dog.v2.'+k, String(v)); }catch(e){} }
 function lsDel(k){ try{ localStorage.removeItem('dog.v2.'+k); }catch(e){} }
+/* 빈 문자열도 사용자의 선택으로 본다 — 관심종목을 다 지운 상태를 기억하기 위해 */
+function lsRaw(k, d){ try{ var v = localStorage.getItem('dog.v2.'+k); return v === null ? d : v; }catch(e){ return d; } }
 function num(v, d){ var n = parseFloat(String(v).replace(/[^0-9.\-]/g,'')); return isFinite(n) ? n : d; }
 function clamp(n, lo, hi){ return Math.min(hi, Math.max(lo, n)); }
 
@@ -973,6 +1044,8 @@ var S = {
   volRatio: num(lsGet('volRatio',1.3),1.3),
   qlibFactor: lsGet('qlibFactor','1') === '1',
   qlibMin: num(lsGet('qlibMin',55),55),
+  scanner: lsGet('scanner','1') === '1',
+  watchlist: lsRaw('watchlist', watchDefaultText()),
   dailyLoss: num(lsGet('dailyLoss',3),3),
   crash: num(lsGet('crash',3),3),
   crashWin: num(lsGet('crashWin',5),5),
@@ -999,6 +1072,7 @@ function save(){
   lsSet('maxOrder', S.maxOrder); lsSet('dailyLoss', S.dailyLoss);
   lsSet('trendFilter', S.trendFilter?'1':'0'); lsSet('volFilter', S.volFilter?'1':'0');
   lsSet('volRatio', S.volRatio); lsSet('qlibFactor', S.qlibFactor?'1':'0'); lsSet('qlibMin', S.qlibMin);
+  lsSet('scanner', S.scanner?'1':'0'); lsSet('watchlist', S.watchlist);
   lsSet('crash', S.crash); lsSet('crashWin', S.crashWin); lsSet('rate', S.rate);
   lsSet('days', S.days); lsSet('sStrat', S.sStrat);
   lsSet('eSymbol', S.eSymbol);
@@ -1437,6 +1511,230 @@ function filterLabelOf(){
 }
 
 /* ════════════════════════════════════════════════
+   4-b. 다종목 스캐너 — 엔진(scanner.py)과 같은 규칙을 브라우저에서
+   ════════════════════════════════════════════════ */
+var SCAN_CACHE = {};
+var SCAN_DAYS = 200;
+
+function escHtml(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function scanSeed(str){
+  var h = 2166136261 >>> 0;
+  for (var i = 0; i < str.length; i++){
+    h = (h ^ str.charCodeAt(i)) >>> 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+function scanRng(seed){
+  var s = seed >>> 0;
+  return function(){ s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+}
+function watchDef(code){
+  for (var i = 0; i < WATCH_DEFAULT.length; i++) if (WATCH_DEFAULT[i].code === code) return WATCH_DEFAULT[i];
+  return null;
+}
+
+/* 관심종목 입력 문자열 → [{code,name,base}] — 엔진의 parse_watchlist 와 같은 표기를 받는다 */
+function parseWatchItems(text){
+  var out = [], seen = {};
+  String(text || '').split(/[,\n;\t]+/).forEach(function(tok){
+    tok = tok.replace(/\s+/g, '');
+    if (!tok) return;
+    var code = tok, name = '';
+    var parts = tok.split(/[:=\/]/);
+    if (parts.length > 1){
+      if (/^\d{6}$/.test(parts[0])) { code = parts[0]; name = parts[1] || ''; }
+      else { code = parts[1] || ''; name = parts[0] || ''; }
+    }
+    code = code.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+    if (code.length === 7 && code.charAt(0) === 'A') code = code.slice(1);
+    if (!/^\d{6}$/.test(code)) return;
+    if (seen[code]) { if (!seen[code].name && name) seen[code].name = name; return; }
+    var def = watchDef(code);
+    var item = { code: code, name: name || (def ? def.name : code), base: def ? def.base : 0 };
+    seen[code] = item;
+    out.push(item);
+  });
+  return out;
+}
+
+/* 종목코드에서 만든 결정적 가상 시세 — 마지막 종가를 기준가에 맞춘다 */
+function scanSeries(item){
+  var key = item.code + '|' + (item.base || 0);
+  if (SCAN_CACHE[key]) return SCAN_CACHE[key];
+  var r = scanRng(scanSeed(item.code));
+  var drift = -0.0035 + r() * 0.007, vol = 0.008 + r() * 0.012, bvol = 200000 + r() * 3000000;
+  var px = item.base || (3000 + r() * 40000);
+  var closes = [], vols = [], highs = [], lows = [];
+  for (var i = 0; i < SCAN_DAYS; i++){
+    var shock = (r() - 0.5) * 2 * vol;
+    var nxt = Math.max(100, px * (1 + drift + shock));
+    closes.push(nxt); vols.push(bvol * (0.6 + r() * 0.9));
+    highs.push(Math.max(px, nxt) * (1 + 0.002 + r() * 0.006));
+    lows.push(Math.min(px, nxt) * (1 - 0.002 - r() * 0.006));
+    px = nxt;
+  }
+  vols[SCAN_DAYS - 1] = bvol * (0.5 + r() * 2.2);
+  if (item.base && closes[SCAN_DAYS - 1] > 0){
+    var k = item.base / closes[SCAN_DAYS - 1];
+    for (var j = 0; j < SCAN_DAYS; j++){ closes[j] *= k; highs[j] *= k; lows[j] *= k; }
+  }
+  var out = { closes: closes, vols: vols, highs: highs, lows: lows, price: closes[SCAN_DAYS - 1] };
+  SCAN_CACHE[key] = out;
+  return out;
+}
+function avgOf(arr, from, to){
+  var sum = 0, n = 0;
+  for (var i = Math.max(0, from); i < to && i < arr.length; i++){ sum += arr[i]; n++; }
+  return n ? sum / n : 0;
+}
+function scoreCurve(x, scale){ return scale > 0 ? 50 + 50 * Math.tanh(x / scale) : 50; }
+function stdevOf(arr, from, to){
+  var mu = avgOf(arr, from, to), n = 0, acc = 0;
+  for (var i = Math.max(0, from); i < to && i < arr.length; i++){ acc += (arr[i] - mu) * (arr[i] - mu); n++; }
+  return n > 1 ? Math.sqrt(acc / (n - 1)) : 0;
+}
+
+/* 한 종목 판단 — ① 가격 ② 추세 ③ 거래량 ④ qlib 팩터 점수 */
+function scanMetrics(item){
+  var s = scanSeries(item),
+      closes = s.closes, vols = s.vols, n = closes.length,
+      price = s.price, ts = tickSize(price);
+  price = Math.max(ts, Math.round(price / ts) * ts);
+
+  var ma20 = avgOf(closes, n - 20, n), ma60 = avgOf(closes, n - 60, n);
+  var trendOk = price > ma20 && ma20 > ma60;
+
+  var avgVol = avgOf(vols, n - 21, n - 1);
+  var ratio = avgVol > 0 ? vols[n - 1] / avgVol : null;
+
+  var r5 = closes[n - 6] > 0 ? price / closes[n - 6] - 1 : null;
+  var r20 = closes[n - 21] > 0 ? price / closes[n - 21] - 1 : null;
+  var rets = [];
+  for (var i = n - 20; i < n; i++) if (closes[i - 1] > 0) rets.push(closes[i] / closes[i - 1] - 1);
+  var vol20 = stdevOf(rets, 0, rets.length);
+  var hi = Math.max.apply(null, s.highs.slice(n - 20)), lo = Math.min.apply(null, s.lows.slice(n - 20));
+  var pos = (hi > lo) ? Math.max(0, Math.min(1, (price - lo) / (hi - lo))) : 1;
+
+  var wsum = 0, acc = 0, parts = {};
+  if (r5 != null && r20 != null){ parts.momentum = 0.4 * scoreCurve(r5, 0.03) + 0.6 * scoreCurve(r20, 0.08); }
+  else if (r5 != null){ parts.momentum = scoreCurve(r5, 0.03); }
+  else if (r20 != null){ parts.momentum = scoreCurve(r20, 0.08); }
+  if (vol20 > 0 && r20 != null){ parts.efficiency = scoreCurve(r20 / vol20, 1.2); }
+  else if (vol20 === 0){ parts.efficiency = 50; }
+  parts.range = pos * 100;
+  var W = { momentum: 0.4, efficiency: 0.3, range: 0.3 };
+  Object.keys(parts).forEach(function(k){ acc += parts[k] * W[k]; wsum += W[k]; });
+  var score = wsum > 0 ? Math.max(0, Math.min(100, acc / wsum)) : 50;
+
+  var affordable = price <= S.maxOrder;
+  var fails = [];
+  if (S.trendFilter && !trendOk) fails.push('추세');
+  if (S.volFilter && !(ratio != null && ratio >= S.volRatio)) fails.push('거래량');
+  if (S.qlibFactor && score < S.qlibMin) fails.push('팩터');
+  var why = !affordable ? '한도 초과' : (fails.length ? fails.join('·') : '');
+  return {
+    code: item.code, name: item.name, price: price,
+    trendOk: trendOk, ratio: ratio, score: score,
+    affordable: affordable, ok: affordable && !fails.length, why: why, rank: 0
+  };
+}
+
+/* 관심종목 전체 — 통과 종목을 팩터 점수 순으로, 탈락은 뒤에 */
+function scanData(){
+  var items = parseWatchItems(S.watchlist);
+  var rows = items.map(scanMetrics);
+  var passed = rows.filter(function(r){ return r.ok; })
+    .sort(function(a, b){ return (b.score - a.score) || ((b.ratio || 0) - (a.ratio || 0)) || (a.code < b.code ? -1 : 1); });
+  var rest = rows.filter(function(r){ return !r.ok; }).sort(function(a, b){ return b.score - a.score; });
+  passed.forEach(function(r, i){ r.rank = i + 1; });
+  return { items: items, rows: passed.concat(rest), passed: passed, winner: passed.length ? passed[0] : null };
+}
+
+function scanVerdict(r){
+  if (!r.affordable) return '<span class="badge">한도 초과</span>';
+  if (r.rank === 1) return '<span class="badge acc">1등 진입</span>';
+  if (r.ok) return '<span class="badge ok">후보</span>';
+  return '<span class="badge warn">' + escHtml(r.why || '제외') + '</span>';
+}
+
+function scanRowsHtml(data, cols){
+  if (!data.items.length){
+    return '<tr><td colspan="' + cols + '" class="muted">관심종목이 비어 있습니다 — 위 칸에 <span class="mono">001440:대한전선</span> 처럼 넣으세요.</td></tr>';
+  }
+  return data.rows.map(function(r){
+    var hl = r.rank === 1 ? ' style="background:var(--accent-weak)"' : '';
+    var rankTxt = r.rank ? (r.rank === 1 ? '1★' : String(r.rank)) : '—';
+    var cells = '<td class="mono">' + rankTxt + '</td>' +
+      '<td>' + escHtml(r.name) + '<span class="sm">' + r.code + '</span></td>' +
+      '<td class="mono">' + fmt(r.price) + '</td>' +
+      '<td class="' + (!r.affordable ? 'muted' : (r.trendOk ? 'up' : 'down')) + '">' + (!r.affordable ? '—' : (r.trendOk ? '통과' : '막힘')) + '</td>' +
+      '<td class="mono' + (r.ratio != null && r.ratio >= S.volRatio ? '' : ' muted') + '">' +
+        (r.ratio != null ? r.ratio.toFixed(2) + '배' : '—') + '</td>' +
+      '<td class="mono">' + (r.score != null ? Math.round(r.score) + '점' : '—') + '</td>';
+    if (cols > 6) cells += '<td>' + scanVerdict(r) + '</td>';
+    return '<tr' + hl + '>' + cells + '</tr>';
+  }).join('');
+}
+
+function setInputIfIdle(id, val){
+  var el = $(id);
+  if (el && el.value !== val && document.activeElement !== el) el.value = val;
+}
+
+/* 두 화면(대시보드 · 전략 설계)의 스캐너 카드를 함께 갱신한다 */
+function renderScan(){
+  var data = scanData();
+  var on = S.scanner;
+  var rows = scanRowsHtml(data, 7);
+  var rowsMini = scanRowsHtml(data, 6);
+
+  $('f-scanner').checked = on;
+  $('d-scanner').checked = on;
+  setInputIfIdle('f-watch', S.watchlist);
+  setInputIfIdle('d-watch', S.watchlist);
+  $('watchCount').textContent = data.items.length + '개';
+  $('dWatchCount').textContent = data.items.length + '개';
+  $('scanLimit').textContent = won(S.maxOrder);
+  $('scanWrap').className = 'field' + (on ? '' : ' dim');
+  $('dScanWrap').className = 'field' + (on ? '' : ' dim');
+  $('scanFixed').textContent = S.name || '고정 종목';
+
+  $('watchChips').innerHTML =
+    '<button type="button" data-v="default" aria-pressed="' + (S.watchlist === watchDefaultText() ? 'true' : 'false') + '">기본 15종목</button>' +
+    '<button type="button" data-v="clear" aria-pressed="false">비우기</button>';
+
+  $('scanMeta').textContent = on
+    ? (data.items.length + '종목 중 ' + data.passed.length + '종목 통과 · 1회 ' + won(S.maxOrder))
+    : '꺼짐 · ' + (S.name || '고정 종목') + ' 한 종목';
+  $('dScanMeta').textContent = on
+    ? (data.winner ? '1등 ' + data.winner.name + ' · ' + Math.round(data.winner.score) + '점' : '통과 없음')
+    : '꺼짐 · 고정 종목';
+  $('scanBody').innerHTML = on ? rows : '<tr><td colspan="7" class="muted">스캐너가 꺼져 있습니다 — 켜면 관심종목 순위표가 나옵니다.</td></tr>';
+  $('dScanBody').innerHTML = on ? rowsMini : '<tr><td colspan="6" class="muted">스캐너가 꺼져 있습니다.</td></tr>';
+
+  var w = data.winner;
+  var note = '';
+  if (!on){
+    note = '<div class="note"><span class="ic">i</span><div>스캐너가 꺼져 있어 <b>' + escHtml(S.name || '고정 종목') +
+      '</b> 한 종목만 봅니다. 켜면 관심종목 중 필터를 통과한 <b>팩터 1등</b>으로 진입합니다.</div></div>';
+  } else if (!w){
+    note = '<div class="note warn"><span class="ic">!</span><div><b>지금은 통과 종목이 없습니다 — 오늘은 진입하지 않습니다.</b> ' +
+      '규칙이 막은 것이니 오류가 아닙니다. 팩터 기준(<b>' + S.qlibMin + '점</b>)이나 거래량 배수(<b>' + S.volRatio.toFixed(1) + '배</b>)를 낮추거나 필터 하나를 끄면 후보가 생깁니다.</div></div>';
+  } else {
+    var qty = Math.floor(S.maxOrder / w.price);
+    note = '<div class="note ok"><span class="ic">✓</span><div><b>1등 ' + escHtml(w.name) + ' (' + w.code + ') ' + fmt(w.price) + '원 · 팩터 ' +
+      Math.round(w.score) + '점</b> — 1회 한도로 <b>' + qty + '주</b>까지 살 수 있습니다. 보유가 생기면 스캔을 멈추고 그 종목만 관리합니다.</div></div>';
+  }
+  $('scanWinner').innerHTML = note;
+  $('dScanWinner').innerHTML = note;
+}
+
+/* ════════════════════════════════════════════════
    5. 화면 그리기 — 공통
    ════════════════════════════════════════════════ */
 var $ = function(id){ return document.getElementById(id); };
@@ -1651,6 +1949,8 @@ function renderDash(){
         (S.trendFilter ? '20&gt;60일선 ' : '') + (S.volFilter ? '거래량×' + S.volRatio.toFixed(1) + ' ' : '') +
         (S.qlibFactor ? '팩터' + S.qlibMin + '점' : '') + ((S.trendFilter||S.volFilter||S.qlibFactor) ? '' : '없음(전부 꺼짐)') + '</b></div>';
   }
+
+  renderScan();
 }
 
 function reasonLabel(r){
@@ -1780,6 +2080,8 @@ function renderStrategy(){
   $('planNotes').innerHTML = notes.length
     ? notes.map(function(n){ return '<div class="note warn"><span class="ic">!</span><div>' + n + '</div></div>'; }).join('')
     : '<div class="note ok"><span class="ic">✓</span><div>한도·단가·손실 폭이 서로 맞습니다.</div></div>';
+
+  renderScan();
 }
 
 function fillRange(r){
@@ -1813,6 +2115,7 @@ function diagnostics(){
   if (S.dailyLoss <= 0) out.push('일일 손실 한도가 0입니다. -3%처럼 값을 넣으세요.');
   if (!S.trendFilter && !S.volFilter && !S.qlibFactor) out.push('진입 필터가 모두 꺼져 있습니다. 하락 추세·한산한 장에서도 그대로 삽니다.');
   if (S.volFilter && S.volRatio < 1) out.push('거래량 배수가 1.0 미만입니다. 평균보다 적은 거래량도 통과합니다.');
+  if (S.scanner && !parseWatchItems(S.watchlist).length) out.push('다종목 스캐너가 켜져 있는데 관심종목이 비어 있습니다. 고정 종목 하나만 보게 됩니다.');
   return out;
 }
 
@@ -2056,6 +2359,13 @@ function envText(){
     '# 일봉 재조회 간격(초)',
     'FILTER_CACHE_SECONDS=300',
     '',
+    '# ── 다종목 스캐너 (관심종목 → 팩터 1등 종목으로 진입) ──',
+    'SCANNER_ENABLED=' + (S.scanner ? 'true' : 'false'),
+    '# 비우면(WATCHLIST=) 스캐너가 꺼지고 위 TOSS_SYMBOL 한 종목만 봅니다.',
+    'WATCHLIST=' + (S.watchlist || '').replace(/\s+/g, ''),
+    'SCAN_INTERVAL_SECONDS=120',
+    'SCAN_REQUEST_INTERVAL=0.15',
+    '',
     '# ── 트레일링 · 본전 보호 ──',
     'TRAILING_STOP=' + (S.trail ? 'true' : 'false'),
     'TRAILING_PCT=' + S.trailPct.toFixed(1),
@@ -2297,6 +2607,28 @@ function bind(){
     renderStrategy(); renderDash(); renderShadow(); renderEnv();
   });
 
+  // 다종목 스캐너 (두 화면의 토글·입력은 같은 상태를 본다)
+  ['f-scanner', 'd-scanner'].forEach(function(id){
+    $(id).addEventListener('change', function(){
+      S.scanner = this.checked; CACHE = {}; save();
+      renderDash(); renderStrategy(); renderShadow(); renderEnv();
+      toast(S.scanner ? '다종목 스캐너를 켰습니다 — 팩터 1등으로 진입' : '다종목 스캐너를 껐습니다 — 고정 종목만');
+    });
+  });
+  ['f-watch', 'd-watch'].forEach(function(id){
+    $(id).addEventListener('input', function(){
+      S.watchlist = this.value.slice(0, 1200); save();
+      renderDash(); renderStrategy(); renderEnv();
+    });
+    $(id).addEventListener('blur', function(){ S.watchlist = this.value; save(); renderDash(); renderStrategy(); });
+  });
+  $('watchChips').addEventListener('click', function(e){
+    var b = e.target.closest('button'); if (!b) return;
+    S.watchlist = b.dataset.v === 'default' ? watchDefaultText() : '';
+    save(); renderDash(); renderStrategy(); renderEnv();
+    toast(b.dataset.v === 'default' ? '기본 관심종목 15개로 되돌렸습니다' : '관심종목을 비웠습니다 — 스캐너가 꺼집니다');
+  });
+
   // 기간 · 섀도 전략
   $('curveSeg').addEventListener('click', function(e){
     var b = e.target.closest('button'); if (!b) return;
@@ -2314,7 +2646,7 @@ function bind(){
   // 리스크 입력
   $('r-maxorder').addEventListener('input', function(){
     S.maxOrder = Math.max(1000, Math.round(num(this.value, S.maxOrder))); CACHE = {}; save();
-    renderStrategy(); renderRisk(); renderEnv();
+    renderStrategy(); renderRisk(); renderDash(); renderEnv();
   });
   $('r-daily').addEventListener('input', function(){
     S.daily = Math.max(10000, Math.round(num(this.value, S.daily))); CACHE = {}; save();

@@ -24,12 +24,14 @@ cp .env.example .env          # 윈도우: copy .env.example .env
 #  .env 에 TOSS_CLIENT_ID / TOSS_CLIENT_SECRET 입력
 python bot.py --check         # 토큰·계좌·시세 점검 (주문 없음)
 python bot.py --plan          # 오늘의 매수 사다리
+python bot.py --scan          # 다종목 스캐너 — 관심종목 순위표와 1등 종목
 python bot.py --signal        # 지금 필터(추세·거래량·팩터)를 통과하는 자리인지
 python bot.py --backtest      # 섀도 계좌 20일
 python bot.py --run           # 자동매매 시작 (모의)
 ```
 
-키가 없어도 화면과 계산은 전부 됩니다: `python bot.py --demo`, `python bot.py --backtest --days 60`.
+키가 없어도 화면과 계산은 전부 됩니다: `python bot.py --demo`, `python bot.py --demo --scan`,
+`python bot.py --backtest --days 60`.
 
 키 발급은 **PC 웹** <https://wts.tossinvest.com> → 설정 → Open API 에서 합니다(모바일 앱에는 없습니다).
 같은 화면의 **허용 IP 관리**에 지금 컴퓨터의 공인 IP를 등록해야 403이 나지 않습니다.
@@ -95,6 +97,51 @@ python bot.py --signal        # 통과/차단과 사유, 이평선 값, 거래�
 > 세 필터를 다 켜면 진입이 크게 줄어듭니다(가상 20일 거래 9.8건 → 1.3건, 60일 27.3건 → 4.6건).
 > `--backtest` 는 필터 켬/끔을 나란히 출력합니다. 진입이 너무 없으면 `QLIB_MIN_SCORE` 를 낮추거나 필터 하나를 끄세요.
 
+### 3-2. 다종목 스캐너 — 관심종목을 훑어 1등 하나로만 진입
+
+지금까지는 `TOSS_SYMBOL` 한 종목만 봤습니다. 그 종목이 오늘 하락 추세면 필터가 진입을 막고 봇은 하루 종일
+아무것도 하지 않습니다. 스캐너는 **종목 고르기까지 자동화**합니다 (`SCANNER_ENABLED=true`, 기본값).
+
+매 `SCAN_INTERVAL_SECONDS`(기본 120초)마다—**보유가 없을 때만**—`WATCHLIST` 를 차례로 보고:
+
+| 순서 | 보는 것 | 탈락 사유 |
+|---|---|---|
+| ① | 현재가 ≤ `MAX_ORDER_KRW` (1주라도 살 수 있는가) | `price_over` |
+| ② | 현재가 > 20일선 > 60일선(·150일선) | `trend_fail` |
+| ③ | 오늘 거래량 ≥ 20일 평균 × `VOLUME_SURGE_RATIO` | `volume_fail` |
+| ④ | qlib 팩터 점수 ≥ `QLIB_MIN_SCORE` | `factor_fail` |
+
+①~④ 를 모두 통과한 종목 중 **팩터 점수 1등**이 그날의 진입 종목이 됩니다(동점이면 거래량 배수가 큰 쪽).
+**보유 중이면 스캔하지 않습니다** — 그 종목의 익절·손절·트레일링·장마감 청산이 우선입니다.
+1등이 지금 종목과 다르면 사다리를 새 종목의 당일 시가 기준으로 다시 만들고 저널에 `SCAN` 이벤트를 남깁니다.
+
+```bash
+python bot.py --scan           # 순위표: 종목명 · 현재가 · 추세 · 거래량 배수 · 팩터 점수 · 판정
+python bot.py --scan --demo    # 키 없이 가상 시세로 같은 표 (같은 코드는 언제나 같은 결과)
+```
+
+```
+   순위 종목                       현재가  추세    거래량    팩터  판정
+   1★   미래에셋증권(006800)     24,450원  통과    1.92배    98점  1등 진입
+   2    대한항공(003490)         31,300원  통과    1.66배    97점  후보(2순위 이하)
+   —    대우건설(047040)         11,370원  통과    0.66배    98점  제외 — 거래량
+```
+
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `SCANNER_ENABLED` | `true` | 끄면 `TOSS_SYMBOL` 한 종목만 보는 예전 방식 |
+| `WATCHLIST` | 15종목 | `001440:대한전선,015760:한국전력` 형식. **비우면 스캐너가 꺼짐** |
+| `SCAN_INTERVAL_SECONDS` | `120` | 다시 훑는 주기 |
+| `SCAN_REQUEST_INTERVAL` | `0.15` | 종목 사이 rate-limit 간격(초) |
+
+기본 15종목은 2026-12-11 종가 기준으로 **5만 원으로 1주 이상 살 수 있는** 유동성 종목입니다
+(대한전선·두산에너빌리티·삼성중공업·한국전력·대한항공·HMM·카카오·LG유플러스·한화생명·우리금융지주·
+기업은행·JB금융지주·두산밥캣·대우건설·미래에셋증권). 삼성전자·하나금융지주처럼 한 주가 5만 원을 넘는
+종목은 넣어 두면 매번 가격 조건에서 떨어지므로 기본 목록에서 뺐습니다 — 넣으려면 `MAX_ORDER_KRW` 도 올리세요.
+
+> 스캔은 종목 수만큼 호출합니다(15종목 × 시세 + 일봉, 일봉은 300초 캐시). 429가 보이면
+> `SCAN_INTERVAL_SECONDS` 를 늘리거나 `WATCHLIST` 를 줄이세요.
+
 ---
 
 ## 4. 안전장치 — 무엇이 막아 주나
@@ -109,6 +156,7 @@ python bot.py --signal        # 통과/차단과 사유, 이평선 값, 거래�
 | 상승 추세 필터 | 20일선 > 60일선 위 | 역배열·하락 구간 신규 진입 차단 |
 | 거래량 급증 필터 | 20일 평균 × 1.3 | 거래량 없는 가짜 돌파 차단 |
 | qlib 팩터 점수 | 55점 이상 | 모멘텀·효율·레인지 점수 미달이면 진입 차단 |
+| 다종목 스캐너 | 관심종목 15개 · 120초 | 1주 살 수 있는 종목 중 팩터 1등만 진입, 보유 중에는 스캔 중지 |
 | 가격 이상치 | ±30% | 현재가와 동떨어진 지정가 거부 |
 | rate limit 방어 | 요청 간 0.15초 | 429면 Retry-After/백오프로 최대 4회 |
 | 중복 주문 방지 | 같은 칸 5초 | 연타·재시작 중복 전송 차단 |
@@ -135,8 +183,9 @@ python bot.py --backtest --days 60
 
 ```
 trader/
-  bot.py           명령줄 (--check/--plan/--signal/--backtest/--run/--once/--status/--reset/--demo)
-  engine.py        사이클: 시세 → 리스크 게이트 → 주문 → 기록
+  bot.py           명령줄 (--check/--plan/--scan/--signal/--backtest/--run/--once/--status/--reset/--demo)
+  engine.py        사이클: 시세 → 다종목 스캔 → 리스크 게이트 → 주문 → 기록
+  scanner.py       다종목 스캐너: 관심종목 · 가격/필터 판정 · 1등 선택 · 데모 시세
   risk.py          킬스위치·한도·트레일링·본전·급락
   filters.py       진입 필터 (추세·거래량·qlib 팩터 점수)
   strategies.py    전략 3종·호가단위·사다리 계산
@@ -146,6 +195,7 @@ trader/
   config.py        .env 로딩·안전 기본값
   Dockerfile · docker-compose.yml
   .env.example
+  tests/           test_core · test_filters · test_scanner (113개)
 ```
 
 ## 7. 알아 둘 한계
@@ -154,3 +204,5 @@ trader/
 - 한국 거래소 휴장일(공휴일)은 달력으로 판별하지 않습니다. 장 시간(평일 09:00~15:30)만 봅니다.
 - 지정가 주문이 즉시 체결되지 않으면 `open_orders` 로 남습니다. 체결 확인·정정은 아직 자동화하지 않았습니다.
 - 호가창(orderbook)은 토스 API에 없습니다.
+- 다종목 스캐너는 **여러 종목을 동시에 보유하지 않습니다.** 한 번에 한 종목(팩터 1등)만 담고,
+  보유 중에는 새 종목을 찾지 않습니다. 포트폴리오 분산은 다음 단계입니다.

@@ -3,12 +3,13 @@
 사용법
   python bot.py --check            # 설정·토큰·계좌·시세 점검 (주문 없음)
   python bot.py --plan             # 오늘의 매수 사다리만 계산해서 보여 줌
+  python bot.py --scan             # 다종목 스캐너 — 관심종목 순위표 (1등 종목 표시)
   python bot.py --backtest         # 섀도 계좌 20일 (--days 60 으로 60일)
   python bot.py --run              # 실시간 루프 (기본은 모의 실행)
   python bot.py --once             # 한 사이클만
   python bot.py --status           # 마지막 상태 출력
   python bot.py --reset            # 오늘 상태 초기화
-  python bot.py --demo             # 오프라인 가상 시세로 화면 확인
+  python bot.py --demo             # 오프라인 가상 시세로 화면 확인 (--demo --scan 포함)
 """
 from __future__ import annotations
 
@@ -17,19 +18,23 @@ import json
 import logging
 import sys
 import time
+import unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 from typing import List, Optional
 
 try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
     from .config import Settings, mask
     from .engine import Engine, build_engine, is_market_open
     from .risk import now_kst
+    from .scanner import build_scanner
     from .shadow import compare, multi_path, simulate
     from .strategies import PRESETS, ORDER, build_plan, get_rule, plan_warnings
 except ImportError:  # pragma: no cover - 단독 실행 경로
     from config import Settings, mask
     from engine import Engine, build_engine, is_market_open
     from risk import now_kst
+    from scanner import build_scanner
     from shadow import compare, multi_path, simulate
     from strategies import PRESETS, ORDER, build_plan, get_rule, plan_warnings
 
@@ -51,6 +56,21 @@ def fmt_won(v: float) -> str:
     return f"{int(round(v)):,}원"
 
 
+def _width(text: str) -> int:
+    """터미널 표시 폭 — 한글·전각 문자는 2칸."""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
+
+
+def pad(text: str, width: int, align: str = "<") -> str:
+    gap = max(0, width - _width(text))
+    if align == ">":
+        return " " * gap + str(text)
+    if align == "^":
+        left = gap // 2
+        return " " * left + str(text) + " " * (gap - left)
+    return str(text) + " " * gap
+
+
 def print_settings(s: Settings) -> None:
     head("설정 (.env)")
     for k, v in s.summary():
@@ -61,7 +81,101 @@ def print_settings(s: Settings) -> None:
             print(f"   ⚠ {w}")
 
 
+def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = None) -> None:
+    """다종목 스캐너 순위표 — 종목명·현재가·추세·거래량 배수·팩터 점수·판정."""
+    head(title or f"다종목 스캐너 — 관심종목 {len(res.candidates)}개 · 1회 한도 {fmt_won(s.per_order_krw)}")
+    if demo:
+        print("   ※ 오프라인 가상 시세입니다(실제 시세·수익 예측 아님). 같은 종목코드는 언제나 같은 결과가 나옵니다.")
+    print("   필터: "
+          f"추세 {'켜짐' if s.trend_filter_enabled else '꺼짐'} · "
+          f"거래량 {'켜짐' if s.volume_filter_enabled else '꺼짐'}(×{s.volume_surge_ratio:.1f}) · "
+          f"팩터 {'켜짐' if s.qlib_factor_enabled else '꺼짐'}({s.qlib_min_score:.0f}점)")
+    line()
+    print("   " + pad("순위", 5) + pad("종목", 22) + pad("현재가", 11, ">") + "  " +
+          pad("추세", 6) + pad("거래량", 8, ">") + "  " + pad("팩터", 6, ">") + "  판정")
+    line()
+    rank = 0
+    for c in res.ranking:
+        rank = rank + 1 if c.ok else rank
+        mark = "★" if res.winner is not None and c.symbol == res.winner.symbol else " "
+        pos = f"{rank}{mark}" if c.ok else "— "
+        if c.ok:
+            verdict = "1등 진입" if mark == "★" else "후보(2순위 이하)"
+        elif c.code == "price_over":
+            verdict = "제외 — 1회 한도 초과"
+        elif c.code == "error":
+            verdict = "제외 — 조회 실패"
+        else:
+            bits = []
+            if not c.trend_ok:
+                bits.append("추세")
+            if not c.volume_ok:
+                bits.append("거래량")
+            if not c.factor_ok:
+                bits.append("팩터")
+            verdict = "제외 — " + ("·".join(bits) if bits else "필터")
+        ratio = f"{c.volume_ratio:.2f}배" if c.volume_ratio is not None else "—"
+        score = f"{c.factor_score:.0f}점" if c.factor_score is not None else "—"
+        print("   " + pad(pos, 5) + pad(c.label, 22) + pad(fmt_won(c.price), 11, ">") + "  " +
+              pad(c.trend_label, 6) + pad(ratio, 8, ">") + "  " + pad(score, 6, ">") + "  " + verdict)
+    line()
+    if res.winner is not None:
+        w = res.winner
+        qty = int(s.per_order_krw // w.price) if w.price > 0 else 0
+        score = f"{w.factor_score:.0f}점" if w.factor_score is not None else "—"
+        print(f"   → 1등 {w.label} {fmt_won(w.price)} · 팩터 {score} · "
+              f"1회 한도로 {qty}주까지 매수 가능")
+        if w.decision is not None and w.decision.reason:
+            print(f"     근거: {w.decision.reason}")
+        print("   → --run 으로 돌리면 이 종목으로 진입합니다. "
+              "보유 중이면 스캔을 멈추고 그 종목의 익절·손절·트레일링만 관리합니다.")
+    else:
+        print("   → 필터를 통과한 종목이 없습니다. 오늘은 진입하지 않습니다(규칙이 막은 것이니 오류가 아닙니다).")
+        print("     QLIB_MIN_SCORE(55) · VOLUME_SURGE_RATIO(1.3)를 낮추거나 필터 하나를 끄면 후보가 생깁니다.")
+        if res.skipped and "관심종목" in res.skipped:
+            print("     WATCHLIST 가 비어 있습니다 — .env 에 종목코드를 채우세요(예: 001440:대한전선,015760:한국전력).")
+    if res.elapsed:
+        print(f"   (스캔 {res.elapsed:.1f}초 · 종목 간 {s.scan_request_interval:.2f}초 간격)")
+
+
+# ── 명령들 ────────────────────────────────────────────
+def cmd_scan(s: Settings, demo: bool = False) -> int:
+    """관심종목 전체 순위표 — 1등 종목이 지금 무엇인지 눈으로 확인하는 명령."""
+    if not s.watchlist:
+        head("다종목 스캐너")
+        print("   관심종목(WATCHLIST)이 비어 있습니다. .env 에 종목코드를 채우세요.")
+        print("   예) WATCHLIST=001440:대한전선,015760:한국전력,035720:카카오")
+        return 1
+    virtual = demo or not s.has_credentials
+    if virtual and not demo:
+        print("   (키가 없어 가상 시세로 계산합니다 — 실제 순위가 아닙니다. .env 에 키를 넣으면 실시세로 돕니다.)")
+    broker = None
+    if not virtual:
+        try:
+            from .toss_client import TossClient
+        except ImportError:  # pragma: no cover
+            from toss_client import TossClient
+
+        client = TossClient(s.client_id, s.client_secret, s.account_seq, s.base_url,
+                            live_orders=False, min_interval=s.min_request_interval,
+                            token_cache=s.state_path("toss_token.json"))
+        broker = SimpleNamespace(client=client)
+    scanner = build_scanner(s, broker, demo=virtual)
+    if scanner is None:
+        print("   관심종목이 비어 스캐너를 만들 수 없습니다.")
+        return 1
+    try:
+        res = scanner.scan(s.per_order_krw, force=True)
+    except Exception as e:  # noqa: BLE001
+        head("다종목 스캐너")
+        print(f"   스캔 실패: {getattr(e, 'friendly', lambda: str(e))()}")
+        return 1
+    print_scan(res, s, demo=virtual)
+    return 0 if res.winner is not None else 2
+
+
 def print_plan(plan, rule, s: Optional[Settings] = None) -> None:
+    head(f"오늘의 매수 사다리 — {rule.emoji} {rule.label}")
     head(f"오늘의 매수 사다리 — {rule.emoji} {rule.label}")
     print(f"   기준가 {fmt_won(plan.base_price)} · 1회 {fmt_won(plan.per_buy_krw)} · "
           f"익절 +{plan.take_profit_pct:.1f}% · 손절 -{plan.stop_loss_pct:.1f}%")
@@ -297,6 +411,23 @@ def cmd_once(s: Settings, demo: bool = False) -> int:
           f"평가 {fmt_won(snap.get('equity', 0))} · 보유 {snap.get('qty', 0)}주")
     print(f"   오늘 손익 {snap.get('day_pnl_pct', 0):+.2f}% · 킬스위치 "
           f"{'작동' if snap.get('risk', {}).get('halted') else '정상'}")
+    scan = snap.get("scanner") or {}
+    if scan.get("enabled"):
+        if scan.get("skipped"):
+            print(f"   다종목 스캔: {scan['skipped']}")
+        elif scan.get("winner"):
+            w = scan["winner"]
+            score = f"{w['factor_score']:.0f}점" if w.get("factor_score") is not None else "—"
+            print(f"   다종목 스캔: 1등 {w['name']}({w['symbol']}) 팩터 {score} · "
+                  f"통과 {scan.get('passed', 0)}/{scan.get('count', 0)}종목")
+            for c in (scan.get("top") or [])[:3]:
+                s2 = f"{c['factor_score']:.0f}점" if c.get("factor_score") is not None else "—"
+                print(f"      · {'★' if c['symbol'] == w['symbol'] else ' '} {c['name']}({c['symbol']}) "
+                      f"{fmt_won(c['price'])} 팩터 {s2} {'통과' if c['ok'] else '제외'}")
+        elif scan.get("error"):
+            print(f"   다종목 스캔: 실패({scan['error']}) — 기존 종목으로 계속")
+        else:
+            print("   다종목 스캔: 필터를 통과한 종목이 없습니다(진입 안 함)")
     flt = snap.get("filters") or {}
     if flt:
         print(f"   진입 필터: {flt.get('label', '—')} — {flt.get('reason', '')}")
@@ -342,7 +473,12 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
     engine = build_engine(s, demo=demo)
     print_settings(s)
     head(f"자동매매 시작 — {s.mode_label}{' (데모)' if demo else ''}")
-    print(f"   {s.symbol_name}({s.symbol}) · {engine.rule.emoji} {engine.rule.label}")
+    if engine.scanner is not None:
+        print(f"   다종목 스캐너: 켜짐 · 관심종목 {len(engine.scanner.watchlist)}개 · "
+              f"{s.scan_interval_seconds:.0f}초마다 다시 스캔 · 보유 중에는 스캔 안 함")
+        print(f"   → 지금 종목을 보지 않고, 필터를 통과한 종목 중 팩터 1등으로 진입합니다")
+    else:
+        print(f"   {s.symbol_name}({s.symbol}) · {engine.rule.emoji} {engine.rule.label}")
     print(f"   1회 {fmt_won(s.per_order_krw)} · 하루 {fmt_won(s.daily_limit_krw)} · "
           f"손실 -{s.daily_loss_limit_pct:.1f}% 정지 · 폴링 {s.poll_seconds:.0f}초")
     print("   중지: Ctrl+C")
@@ -353,13 +489,19 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
             i += 1
             snap = engine.cycle(force=demo)
             ts = now_kst().strftime("%H:%M:%S")
+            sym = f"{snap.get('symbol_name') or ''}({snap.get('symbol') or ''}) " if engine.scanner is not None else ""
             if snap.get("skipped"):
                 print(f"[{ts}] {snap['skipped']} — {fmt_won(snap.get('price', 0))}")
             else:
                 acts = snap.get("actions") or []
                 tail = ", ".join(f"{a.get('action')} {a.get('reason', a.get('level', ''))}".strip() for a in acts) or "대기"
-                print(f"[{ts}] {fmt_won(snap.get('price', 0))} · 평가 {fmt_won(snap.get('equity', 0))} · "
+                print(f"[{ts}] {sym}{fmt_won(snap.get('price', 0))} · 평가 {fmt_won(snap.get('equity', 0))} · "
                       f"{snap.get('qty', 0)}주 · 오늘 {snap.get('day_pnl_pct', 0):+.2f}% · {tail}")
+                scan = snap.get("scanner") or {}
+                if scan.get("enabled") and not scan.get("skipped") and scan.get("winner"):
+                    w = scan["winner"]
+                    if w.get("symbol") == snap.get("symbol"):
+                        print(f"        ↳ 스캔 1등 {w['name']}({w['symbol']}) · 통과 {scan.get('passed')}/{scan.get('count')}종목")
             if loops and i >= loops:
                 break
             time.sleep(s.poll_seconds)
@@ -377,6 +519,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--run", action="store_true", help="자동매매 루프")
     p.add_argument("--once", action="store_true", help="한 사이클만")
     p.add_argument("--signal", action="store_true", help="지금 필터를 통과하는 자리인지 확인")
+    p.add_argument("--scan", action="store_true", help="다종목 스캐너 — 관심종목 순위표와 1등 종목")
     p.add_argument("--status", action="store_true", help="마지막 상태")
     p.add_argument("--reset", action="store_true", help="오늘 상태 초기화")
     p.add_argument("--demo", action="store_true", help="오프라인 가상 시세")
@@ -399,6 +542,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_plan(s, args.base)
     if args.backtest:
         return cmd_backtest(s, args.days, args.base)
+    if args.scan:
+        return cmd_scan(s, demo=args.demo)
     if args.status:
         return cmd_status(s)
     if args.reset:
@@ -415,6 +560,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     head("Dog 자동매매 v2")
     print("   --check     설정·토스 API 점검")
     print("   --plan      오늘의 매수 사다리")
+    print("   --scan      다종목 스캐너 — 관심종목 순위표(1등 종목)")
     print("   --signal    지금 필터를 통과하는지(추세·거래량·팩터)")
     print("   --backtest  섀도 계좌 20/60일")
     print("   --run       자동매매 시작 (기본 모의)")

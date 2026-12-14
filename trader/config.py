@@ -15,6 +15,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+try:  # 관심종목 타입·기본값 (scanner 는 filters 만 의존한다 — 순환 없음)
+    from .scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
+except ImportError:  # pragma: no cover - 단독 실행 경로(python bot.py)
+    from scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
+
 TRUTHY = {"1", "true", "yes", "on", "y", "t"}
 FALSY = {"", "0", "false", "no", "off", "n", "f"}
 
@@ -70,6 +75,18 @@ def _float(value: Optional[str], default: float) -> float:
         return default
 
 
+def _watchlist(value: Optional[str]) -> List[WatchItem]:
+    """WATCHLIST 값 → 관심종목 목록.
+
+    · 값이 없으면(None) 기본 관심종목 15개를 쓴다.
+    · 값이 있으면 **그 값만** 신뢰한다 — `WATCHLIST=` 처럼 비워 두면 목록이 비고,
+      스캐너는 TOSS_SYMBOL 한 종목만 보는 예전 방식으로 돌아간다(끄는 방법).
+    """
+    if value is None:
+        return default_watchlist()
+    return parse_watchlist(value)
+
+
 def mask(value: str, keep: int = 3) -> str:
     if not value:
         return "(없음)"
@@ -123,6 +140,14 @@ class Settings:
     qlib_factor_enabled: bool = True     # qlib Alpha158 경량 팩터 점수
     qlib_min_score: float = 55.0         # 이 점수 미만이면 진입 금지 (0~100)
     filter_cache_seconds: float = 300.0  # 일봉 재조회 간격(초)
+
+    # ── 다종목 스캐너 (Watchlist Scanner) ──────────────
+    # 켜면 보유가 없을 때 관심종목을 훑어 '필터를 통과한 종목 중 팩터 1등'으로 진입한다.
+    # 끄면 예전처럼 TOSS_SYMBOL 한 종목만 본다.
+    scanner_enabled: bool = True
+    watchlist: List[WatchItem] = field(default_factory=default_watchlist)
+    scan_interval_seconds: float = 120.0  # 스캔 주기(초). 낮추면 신선하지만 호출이 늘어난다
+    scan_request_interval: float = 0.15   # 종목 사이 rate-limit 간격(초)
 
     # ── 트레일링 스탑 · 본전 보호 ─────────────────────
     trailing: bool = True
@@ -186,6 +211,13 @@ class Settings:
             w.append("팩터 기준 점수가 0~100 밖입니다. 55점 정도를 권합니다.")
         if self.trend_ma_short >= self.trend_ma_mid:
             w.append("단기선이 중기선보다 길거나 같습니다. 20일·60일처럼 단기를 짧게 두세요.")
+        if self.scanner_enabled and not self.watchlist:
+            w.append("다종목 스캐너가 켜져 있는데 관심종목(WATCHLIST)이 비어 있습니다. "
+                     "TOSS_SYMBOL 한 종목만 봅니다.")
+        if self.scanner_enabled and self.watchlist and self.scan_interval_seconds < 30:
+            w.append("스캔 주기가 30초 미만입니다. 종목 수만큼 호출이 늘어 토스 429에 걸릴 수 있습니다.")
+        if self.scan_request_interval < 0.1:
+            w.append("스캔 종목 간격이 0.1초 미만입니다. 토스 rate limit(429)에 걸릴 수 있습니다.")
         if self.live_orders:
             w.append("실거래 모드입니다. 실제 계좌에서 주문이 나갑니다.")
         self.warnings = w
@@ -213,9 +245,27 @@ class Settings:
                           f"({self.volume_lookback_days}일 평균 × {self.volume_surge_ratio:.1f})"),
             ("qlib 팩터 점수", f"{str(self.qlib_factor_enabled).lower()} "
                           f"({self.qlib_min_score:.0f}점 이상 · 모멘텀40·효율30·레인지30)"),
+            ("다종목 스캐너", self.scanner_summary()),
             ("트레일링 스탑", f"{str(self.trailing).lower()} ({self.trailing_pct:.1f}%)"),
             ("본전 보호", f"{str(self.breakeven).lower()} (+{self.breakeven_trigger_pct:.1f}% → +{self.breakeven_buffer_pct:.1f}%)"),
         ]
+
+    # ── 파생 값 (스캐너) ─────────────────────────────
+    def scanner_summary(self) -> str:
+        """화면·로그 한 줄 — 스캐너 상태와 관심종목 요약."""
+        if not self.scanner_enabled:
+            return "꺼짐 (TOSS_SYMBOL 한 종목만)"
+        if not self.watchlist:
+            return "켜짐 · 관심종목 없음 → TOSS_SYMBOL 한 종목"
+        names = ", ".join(it.label for it in self.watchlist[:3])
+        more = f" 외 {len(self.watchlist) - 3}개" if len(self.watchlist) > 3 else ""
+        return (f"켜짐 · 관심종목 {len(self.watchlist)}개 ({names}{more}) · "
+                f"{self.scan_interval_seconds:.0f}초 간격 · 팩터 1등 진입")
+
+    @property
+    def watchlist_text(self) -> str:
+        """WATCHLIST 환경변수에 그대로 넣을 문자열."""
+        return watchlist_text(self.watchlist)
 
     # ── 생성 ─────────────────────────────────────────
     @classmethod
@@ -264,6 +314,10 @@ class Settings:
             qlib_factor_enabled=_bool(get("QLIB_FACTOR_ENABLED"), True),
             qlib_min_score=min(100.0, max(0.0, _float(get("QLIB_MIN_SCORE"), 55.0))),
             filter_cache_seconds=max(0.0, _float(get("FILTER_CACHE_SECONDS"), 300.0)),
+            scanner_enabled=_bool(get("SCANNER_ENABLED"), True),
+            watchlist=_watchlist(get("WATCHLIST")),
+            scan_interval_seconds=max(0.0, _float(get("SCAN_INTERVAL_SECONDS"), 120.0)),
+            scan_request_interval=max(0.05, _float(get("SCAN_REQUEST_INTERVAL"), 0.15)),
             trailing=_bool(get("TRAILING_STOP"), True),
             trailing_pct=abs(_float(get("TRAILING_PCT"), 1.2)),
             breakeven=_bool(get("BREAKEVEN_PROTECT"), True),

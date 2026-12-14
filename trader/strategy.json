@@ -30,6 +30,31 @@
       "_note": "qlib Alpha158 경량판 — 5/20일 모멘텀 · 변동성 대비 효율 · 20일 레인지 위치를 0~100점으로 합산"
     }
   },
+  "scanner": {
+    "enabled": true,
+    "interval_seconds": 120,
+    "request_interval": 0.15,
+    "pick": "가격(1회 한도 이내) · 추세 · 거래량 · 팩터를 모두 통과한 종목 중 qlib 팩터 점수 1등",
+    "skip_while_holding": true,
+    "watchlist": [
+      { "code": "001440", "name": "대한전선" },
+      { "code": "034020", "name": "두산에너빌리티" },
+      { "code": "010140", "name": "삼성중공업" },
+      { "code": "015760", "name": "한국전력" },
+      { "code": "003490", "name": "대한항공" },
+      { "code": "011200", "name": "HMM" },
+      { "code": "035720", "name": "카카오" },
+      { "code": "032640", "name": "LG유플러스" },
+      { "code": "088350", "name": "한화생명" },
+      { "code": "316140", "name": "우리금융지주" },
+      { "code": "024110", "name": "기업은행" },
+      { "code": "175330", "name": "JB금융지주" },
+      { "code": "241560", "name": "두산밥캣" },
+      { "code": "047040", "name": "대우건설" },
+      { "code": "006800", "name": "미래에셋증권" }
+    ],
+    "_note": "기본 15종목은 2026-12-11 종가 기준으로 1회 5만 원으로 1주 이상 살 수 있는 유동성 종목입니다. WATCHLIST 값을 비우면 스캐너가 꺼지고 TOSS_SYMBOL 한 종목만 봅니다."
+  },
   "trailing_stop": {
     "enabled": true,
     "percent": 1.2
