@@ -1312,16 +1312,8 @@ function drawLadder(svg, plan){
   var plotR = W - R;
   var s = '';
 
-  // 사다리 끝(마지막 매수 지점) 이후를 수익/손실 구간으로 칠한다
   var stepX = Math.min(26, (plotR - L - 40) / Math.max(1, buys.length));
   var endX = L + 6 + stepX * Math.max(1, buys.length);
-  if (plan.qty > 0){
-    var x0 = endX;
-    s += '<rect x="' + x0.toFixed(0) + '" y="' + y(plan.target).toFixed(1) + '" width="' + (plotR - x0).toFixed(0) +
-         '" height="' + Math.abs(y(plan.avg) - y(plan.target)).toFixed(1) + '" fill="var(--up)" opacity=".10" rx="3"/>';
-    if (plan.stop) s += '<rect x="' + x0.toFixed(0) + '" y="' + y(plan.avg).toFixed(1) + '" width="' + (plotR - x0).toFixed(0) +
-         '" height="' + Math.abs(y(plan.stop) - y(plan.avg)).toFixed(1) + '" fill="var(--down)" opacity=".10" rx="3"/>';
-  }
 
   function hline(price, color, dash, label, op, dy){
     var yy = y(price);
