@@ -373,7 +373,7 @@
 
         <div class="grid g4" style="margin-bottom:12px">
           <div class="kpi">
-            <div class="k">섀도 20일 수익률 <span class="badge acc" style="font-size:9px">중앙값</span></div>
+            <div class="k">가상 경로 수익률 <span class="badge acc" style="font-size:9px">중앙값</span></div>
             <div class="v" id="kpiRet">—</div>
             <div class="s" id="kpiRetSub">가상 경로 15개 기준</div>
           </div>
@@ -1065,7 +1065,7 @@ function simulate(key, base, perBuy, days, seed, cfg){
   var prevClose = base, prevRange = base * 0.024;
   var plan = null, filled = [], qty = 0, avg = 0, rawInvested = 0, highWater = 0;
   var trailArmed = false, beArmed = false, entryBarTotal = -1, entryDay = 0, totalBars = 0;
-  var cooldownUntil = -1, breakoutArmed = true;
+  var cooldownUntil = -1, breakoutArmed = true, dayDone = false;
 
   function makePlan(basePrice, dayOpen, range){
     var p = buildPlan(basePrice, key, per, dailyLimit, {dayOpen: dayOpen, prevRange: range, rule: rule});
@@ -1102,12 +1102,14 @@ function simulate(key, base, perBuy, days, seed, cfg){
     qty = 0; avg = 0; rawInvested = 0; highWater = 0; trailArmed = beArmed = false; entryBarTotal = -1;
     filled = [];
     cooldownUntil = barTotal + 6;
+    dayDone = true;                 // 단타: 하루 한 사이클. 청산 뒤 같은 날 다시 들어가지 않는다
     if (reason === 'TP' || reason === 'TRAIL' || reason === 'BREAKEVEN') breakoutArmed = false;
   }
 
   var d = 0, dayPnl = 0, dayTrades = 0;
   for (d = 1; d <= days; d++){
     dayPnl = 0; dayTrades = 0;
+    dayDone = false;
     var halted = false;
     var open = Math.max(100, prevClose * (1 + gauss(r) * 0.0045));
     var vol = st.vol * (0.85 + 0.3 * r());
@@ -1141,7 +1143,7 @@ function simulate(key, base, perBuy, days, seed, cfg){
         var slPx = rule.sl > 0 ? avg * (1 - rule.sl/100) : 0;
         var held = entryBarTotal >= 0 ? (totalBars - entryBarTotal) * 390 / BARS : 0;
         if (price >= tpPx) sell(tpPx, 'TP', totalBars);
-        else if (slPx && price <= slPx) sell(slPx, 'SL', totalBars);
+        else if (slPx && price <= slPx) sell(price, 'SL', totalBars);   // 손절은 시장가로 체결
         else if (rule.hold && held >= rule.hold) sell(price, 'TIME', totalBars);
         else if (trailing && highWater >= avg * (1 + trailPct/100)){
           trailArmed = true;
@@ -1152,7 +1154,7 @@ function simulate(key, base, perBuy, days, seed, cfg){
         }
       }
 
-      if (halted || !levels.length || qty > 0 || totalBars < cooldownUntil) continue;
+      if (halted || dayDone || !levels.length || qty > 0 || totalBars < cooldownUntil) continue;
 
       if (key === 'breakout'){
         var target = levels[0].price;
@@ -1355,7 +1357,7 @@ function renderDash(){
 
   $('kpiRet').textContent = pct(md.median, 2);
   $('kpiRet').className = 'v ' + updown(md.median);
-  $('kpiRetSub').textContent = '가상 15경로 중 수익 ' + md.profitable + '개 · 범위 ' + pct(md.p25,1) + '~' + pct(md.p75,1);
+  $('kpiRetSub').textContent = '15경로 중 수익 ' + md.profitable + '개 · 범위 ' + pct(md.p25,1) + '~' + pct(md.p75,1) + ' (비용 반영)';
 
   $('kpiWin').textContent = res.winRate.toFixed(0) + '%';
   $('kpiWin').className = 'v ' + (res.winRate >= 50 ? 'ok' : 'flat');
@@ -1381,7 +1383,7 @@ function renderDash(){
   } else if (problems.length){
     b.innerHTML = '<div class="note" style="margin:0 0 12px"><span class="ic">i</span><div>' + problems[0] + '</div></div>';
   } else {
-    b.innerHTML = '<div class="note ok" style="margin:0 0 12px"><span class="ic">✓</span><div><b>설정이 일관됩니다.</b> 1회 ' + fmt(S.perBuy) + '원 · 하루 ' + fmt(S.daily) + '원 · 손실 −' + S.dailyLoss.toFixed(1) + '% 에서 정지. 첫 실전은 1회 3~5만 원으로 규칙만 확인하세요.</div></div>';
+    b.innerHTML = '<div class="note ok" style="margin:0 0 12px"><span class="ic">✓</span><div><b>설정이 일관됩니다.</b> 1회 ' + fmt(S.perBuy) + '원 · 하루 ' + fmt(S.daily) + '원 · 손실 −' + S.dailyLoss.toFixed(1) + '% 에서 정지. 가상 경로는 무작위라 손익이 0 근처에서 흔들리는 것이 정상입니다 — 이 화면은 <b>손실 통제</b>를 확인하는 도구입니다.</div></div>';
   }
 
   // 곡선

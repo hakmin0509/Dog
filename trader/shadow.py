@@ -118,6 +118,7 @@ def simulate(
     total_bars = 0
     cooldown_until_bar = -1      # 청산 직후 같은 자리에서 곧바로 재진입하지 않는다
     breakout_armed = True
+    day_done = False             # 단타: 하루 한 사이클
 
     def buy(level_price: float, level_no: int, bar_total: int) -> bool:
         nonlocal qty, avg, high_water, entry_bar_total, trailing_armed, be_armed, entry_day, raw_invested, cost_total
@@ -144,7 +145,7 @@ def simulate(
         return True
 
     def sell(price: float, reason: str, bar_total: int) -> None:
-        nonlocal qty, avg, equity, day_pnl, day_trades, high_water, trailing_armed, be_armed, entry_bar_total, cooldown_until_bar, breakout_armed, raw_invested, cost_total
+        nonlocal qty, avg, equity, day_pnl, day_trades, high_water, trailing_armed, be_armed, entry_bar_total, cooldown_until_bar, breakout_armed, raw_invested, cost_total, day_done
         if qty <= 0:
             return
         gross = (price - avg) * qty
@@ -181,6 +182,7 @@ def simulate(
         entry_bar_total = -1
         raw_invested = 0.0
         filled.clear()
+        day_done = True
         cooldown_until_bar = bar_total + 6      # 30분 쉬었다가 다시 본다
         if reason in ("TP", "TRAIL", "BREAKEVEN"):
             breakout_armed = False
@@ -189,6 +191,7 @@ def simulate(
         day_pnl = 0.0
         day_trades = 0
         halted = False
+        day_done = False
         open_px = max(100.0, prev_close * (1 + _gauss(rng) * 0.0045))
         vol = rule.sim_vol * (0.85 + 0.3 * rng.random())
         theta = rule.sim_reversion
@@ -240,7 +243,7 @@ def simulate(
                 if price >= tp:
                     sell(tp, "TP", total_bars)
                 elif sl and price <= sl:
-                    sell(sl, "SL", total_bars)
+                    sell(price, "SL", total_bars)      # 손절은 시장가 체결
                 elif rule.max_hold_minutes and held >= rule.max_hold_minutes:
                     sell(price, "TIME", total_bars)
                 elif limits.trailing and high_water >= avg * (1 + limits.trailing_pct / 100):
@@ -252,7 +255,7 @@ def simulate(
                     if price <= avg * (1 + limits.breakeven_buffer_pct / 100):
                         sell(price, "BREAKEVEN", total_bars)
 
-            if halted or not levels or qty > 0 or total_bars < cooldown_until_bar:
+            if halted or day_done or not levels or qty > 0 or total_bars < cooldown_until_bar:
                 continue
             if rule.key == "breakout":
                 target = levels[0].price
