@@ -1619,7 +1619,8 @@ function renderDash(){
     { ok:true, t:'토스증권 Open API 스펙 반영', d:'OAuth2 · X-Tossinvest-Account · 지정가 주문 · 429 백오프' },
     { ok:S.rate >= 0.1, t:'API rate limit', d:'요청 간 ' + S.rate.toFixed(2) + '초 ≈ ' + (1/Math.max(S.rate,0.05)).toFixed(1) + '회/초' },
     { ok:plan.qty > 0, t:'1회 주문 한도', d:won(S.maxOrder) + (plan.qty ? ' · 1차 ' + plan.levels[0].qty + '주' : ' · 1주도 못 삽니다') },
-    { ok:(S.trendFilter || S.volFilter || S.qlibFactor), t:'진입 필터', d:filterLabelOf() + ' · 가상 ' + S.days + '일 중 ' + res.filterDays + '일 진입 차단' }
+    { ok:(S.trendFilter || S.volFilter || S.qlibFactor), t:'진입 필터', d:filterLabelOf() + ' · 가상 ' + S.days + '일 중 ' +
+        (md.list.reduce(function(a,x){ return a + x.filterDays; }, 0) / md.list.length).toFixed(1) + '일 진입 차단' }
   ];
   $('sysStatus').innerHTML = sys.map(function(x){
     return '<div class="checkitem"><span class="ic ' + (x.ok?'ok':'warn') + '">' + (x.ok?'✓':'!') + '</span><div><div class="t">' + x.t + '</div><div class="d">' + x.d + '</div></div></div>';
@@ -1755,15 +1756,17 @@ function renderStrategy(){
     return '<div class="row just" style="padding:6px 0;border-bottom:1px solid var(--line2);font-size:12.5px"><span class="muted">' + r[0] + '</span><b class="mono ' + r[2] + '">' + r[1] + '</b></div>';
   }).join('');
 
-  // 필터 통과율 — 같은 가상 경로에서 며칠이나 열렸는지
-  var fd = shadowData(S.strat, 20).typical;
-  var passDays = Math.max(0, 20 - fd.filterDays);
+  // 필터 통과율 — 15개 가상 경로의 평균(한 경로는 운에 흔들린다)
+  var md20 = shadowData(S.strat, 20);
+  var avgBlocked = md20.list.reduce(function(a,x){ return a + x.filterDays; }, 0) / md20.list.length;
+  var passDays = Math.max(0, 20 - avgBlocked);
   var passPct = Math.round(passDays / 20 * 100);
+  var zeroPaths = md20.list.filter(function(x){ return x.trades === 0; }).length;
   $('filterPass').innerHTML =
     '<div class="row just" style="font-size:12px;padding:5px 0;border-top:1px solid var(--line2)">' +
-      '<span class="muted">가상 20일 중 진입 가능일</span>' +
-      '<b class="mono ' + (passPct < 20 ? 'warn' : passPct > 50 ? 'ok' : '') + '">' + passDays + '일 (' + passPct + '%)</b></div>' +
-    '<div class="row just" style="font-size:11.5px;color:var(--sub)"><span>사다리에 닿았지만 막힌 날</span><span>' + fd.filterDays + '일</span></div>';
+      '<span class="muted">가상 20일 중 진입 가능일 (15경로 평균)</span>' +
+      '<b class="mono ' + (passPct < 20 ? 'warn' : passPct > 50 ? 'ok' : '') + '">' + passDays.toFixed(1) + '일 (' + passPct + '%)</b></div>' +
+    '<div class="row just" style="font-size:11.5px;color:var(--sub)"><span>거래가 한 건도 없던 경로</span><span>' + zeroPaths + ' / 15</span></div>';
 
   var notes = diagnostics();
   $('planNotes').innerHTML = notes.length
