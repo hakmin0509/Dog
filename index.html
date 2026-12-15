@@ -1998,7 +1998,7 @@ function scanVerdict(r){
 
 function scanRowsHtml(data, cols, limit, compact){
   if (!data.items.length){
-    return '<tr><td colspan="' + cols + '" class="muted">관심종목이 비어 있습니다 — 위 칸에 <span class="mono">001440:대한전선</span> 처럼 넣으세요.</td></tr>';
+    return '<tr><td colspan="' + cols + '" class="muted" style="white-space:normal;line-height:1.6;text-align:left">관심종목이 비어 있습니다 — 위 칸에 <span class="mono">001440:대한전선</span> 처럼 넣으세요.</td></tr>';
   }
   /* 순위표는 상위 N개만 — 나머지는 아래 한 줄 요약으로 접어 둔다(관심종목이 50개라 전부 그리면 읽기 어렵다) */
   var shown = (limit && data.rows.length > limit) ? data.rows.slice(0, limit) : data.rows;
@@ -2029,7 +2029,7 @@ function scanRowsHtml(data, cols, limit, compact){
   }).join('');
   if (shown.length < data.rows.length){
     var t = data.tally || scanTally(data.rows);
-    html += '<tr><td colspan="' + cols + '" class="muted">' +
+    html += '<tr><td colspan="' + cols + '" class="muted" style="white-space:normal;line-height:1.6;text-align:left">' +
       '상위 <b>' + shown.length + '</b>개만 표시 — <b>전체 ' + t.total + '종목 요약</b>: ' +
       '<b class="ok">통과 ' + t.pass + '</b> · 한도 초과 ' + t.over + ' · 추세 탈락 ' + t.trend +
       ' · 거래량 탈락 ' + t.volume + ' · 팩터 탈락 ' + t.factor +
