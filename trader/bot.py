@@ -4,6 +4,7 @@
   python bot.py --check            # 설정·토큰·계좌·시세 점검 (주문 없음)
   python bot.py --plan             # 오늘의 매수 사다리만 계산해서 보여 줌
   python bot.py --scan             # 다종목 스캐너 — 관심종목 순위표 (1등 종목 표시)
+  python bot.py --guards           # 안전장치 점검 — 수급·DART 공시·경제캘린더
   python bot.py --backtest         # 섀도 계좌 20일 (--days 60 으로 60일)
   python bot.py --run              # 실시간 루프 (기본은 모의 실행)
   python bot.py --once             # 한 사이클만
@@ -25,14 +26,18 @@ from typing import List, Optional
 
 try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
     from .config import Settings, mask
+    from .econcal import calendar_lines as econcal_lines
     from .engine import Engine, build_engine, is_market_open
+    from .guards import build_guards
     from .risk import now_kst
     from .scanner import build_scanner
     from .shadow import compare, multi_path, simulate
     from .strategies import PRESETS, ORDER, build_plan, get_rule, plan_warnings
 except ImportError:  # pragma: no cover - 단독 실행 경로
     from config import Settings, mask
+    from econcal import calendar_lines as econcal_lines
     from engine import Engine, build_engine, is_market_open
+    from guards import build_guards
     from risk import now_kst
     from scanner import build_scanner
     from shadow import compare, multi_path, simulate
@@ -86,13 +91,17 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
     head(title or f"다종목 스캐너 — 관심종목 {len(res.candidates)}개 · 1회 한도 {fmt_won(s.per_order_krw)}")
     if demo:
         print("   ※ 오프라인 가상 시세입니다(실제 시세·수익 예측 아님). 같은 종목코드는 언제나 같은 결과가 나옵니다.")
+    guards_note = "DART 연동" if s.dart_api_key else "수동 목록만"
     print("   필터: "
           f"추세 {'켜짐' if s.trend_filter_enabled else '꺼짐'} · "
           f"거래량 {'켜짐' if s.volume_filter_enabled else '꺼짐'}(×{s.volume_surge_ratio:.1f}) · "
           f"팩터 {'켜짐' if s.qlib_factor_enabled else '꺼짐'}({s.qlib_min_score:.0f}점)")
+    print("   안전장치: "
+          f"수급 {'켜짐' if s.supply_filter_enabled else '꺼짐'}(+{s.supply_bonus_points:.0f}점) · "
+          f"공시 {'켜짐' if s.dart_filter_enabled else '꺼짐'}({guards_note})")
     line()
     print("   " + pad("순위", 5) + pad("종목", 22) + pad("현재가", 11, ">") + "  " +
-          pad("추세", 6) + pad("거래량", 8, ">") + "  " + pad("팩터", 6, ">") + "  판정")
+          pad("추세", 6) + pad("거래량", 8, ">") + "  " + pad("팩터+수급", 10, ">") + "  판정")
     line()
     rank = 0
     for c in res.ranking:
@@ -105,6 +114,12 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
             verdict = "제외 — 1회 한도 초과"
         elif c.code == "error":
             verdict = "제외 — 조회 실패"
+        elif c.code == "disclosure_fail":
+            verdict = "제외 — 악재 공시"
+        elif c.code == "shorts_fail":
+            verdict = "제외 — 공매도 주의"
+        elif c.code == "trading_halt":
+            verdict = "제외 — 거래정지"
         else:
             bits = []
             if not c.trend_ok:
@@ -116,13 +131,17 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
             verdict = "제외 — " + ("·".join(bits) if bits else "필터")
         ratio = f"{c.volume_ratio:.2f}배" if c.volume_ratio is not None else "—"
         score = f"{c.factor_score:.0f}점" if c.factor_score is not None else "—"
+        if c.bonus:
+            score += f"+{c.bonus:.0f}"
         print("   " + pad(pos, 5) + pad(c.label, 22) + pad(fmt_won(c.price), 11, ">") + "  " +
-              pad(c.trend_label, 6) + pad(ratio, 8, ">") + "  " + pad(score, 6, ">") + "  " + verdict)
+              pad(c.trend_label, 6) + pad(ratio, 8, ">") + "  " + pad(score, 10, ">") + "  " + verdict)
     line()
     if res.winner is not None:
         w = res.winner
         qty = int(s.per_order_krw // w.price) if w.price > 0 else 0
         score = f"{w.factor_score:.0f}점" if w.factor_score is not None else "—"
+        if w.bonus:
+            score += f" +수급 {w.bonus:.1f}점 = {w.total_score:.1f}점"
         print(f"   → 1등 {w.label} {fmt_won(w.price)} · 팩터 {score} · "
               f"1회 한도로 {qty}주까지 매수 가능")
         if w.decision is not None and w.decision.reason:
@@ -197,6 +216,72 @@ def print_plan(plan, rule, s: Optional[Settings] = None) -> None:
 
 
 # ── 명령들 ────────────────────────────────────────────
+def cmd_guards(s: Settings, demo: bool = False) -> int:
+    """안전장치 점검 — 수급 · 공시 · 경제캘린더가 오늘 무엇을 보는지 한 번에."""
+    virtual = demo or not s.has_credentials
+    try:
+        guards = build_guards(s, demo=virtual)
+    except Exception as e:  # noqa: BLE001
+        head("안전장치 점검")
+        print(f"   안전장치를 만들지 못했습니다: {e}")
+        return 1
+    head(f"안전장치 점검 — {now_kst():%Y-%m-%d %H:%M} KST" + (" (가상)" if virtual else ""))
+    if virtual and not demo:
+        print("   (키가 없어 수급은 가상값으로 보여 줍니다 — 공시·경제캘린더는 설정대로 동작합니다.)")
+
+    # ① 수급
+    print("─ ① 수급 · 공매도 · 거래상태")
+    if guards.supply is None:
+        print("   수급 필터: 꺼짐 (SUPPLY_FILTER_ENABLED=false)")
+    else:
+        print(f"   수급 필터: 켜짐 · 외국인·기관 {getattr(guards.supply, 'lookback_days', '?')}일 합계 · "
+              f"가산 최대 +{getattr(guards.supply, 'bonus_max', 0):.0f}점 · "
+              f"{getattr(guards.supply, 'source', 'naver')}"
+              + (f" · 캐시 {getattr(guards.supply, 'cache_seconds', 0):.0f}초"
+                 if hasattr(guards.supply, "cache_seconds") else ""))
+        info = guards.supply.get(s.symbol, name=s.symbol_name)
+        mark = "✓" if info.ok else "·"
+        print(f"   {mark} {s.symbol_name}({s.symbol}): {info.reason}")
+        if not info.trading_ok:
+            print(f"     ⚠ 거래상태 {info.trading_note or '거래 불가'} — 오늘 주문이 막힙니다.")
+    print(f"   공매도: {guards.shorts.summary()}")
+
+    # ② 공시
+    print("─ ② DART 악재 공시")
+    if guards.disclosure is None:
+        print("   공시 필터: 꺼짐 (DART_FILTER_ENABLED=false)")
+    else:
+        mode = getattr(guards.disclosure, "mode", "manual")
+        print(f"   공시 필터: 켜짐 · {'OpenDART 연동' if mode == 'opendart' else '수동 목록만(DART 키 없음)'} · "
+              f"최근 {getattr(guards.disclosure, 'lookback_days', s.dart_lookback_days)}일")
+        info = guards.disclosure.check(s.symbol, s.symbol_name, force=True)
+        mark = "✓" if info.ok else "·"
+        print(f"   {mark} {s.symbol_name}({s.symbol}): {info.reason}")
+        if not s.dart_api_key:
+            print("     → DART_API_KEY 를 넣으면 유상증자·CB·불성실공시를 자동으로 거릅니다"
+                  " (opendart.fss.or.kr 에서 무료 발급).")
+        if s.disclosure_block:
+            print(f"     수동 차단: {s.disclosure_block}")
+
+    # ③ 경제캘린더
+    print("─ ③ 경제캘린더 변동성 주의")
+    econ = guards.econ()
+    if not econ.enabled:
+        print("   경제캘린더 필터: 꺼짐 (ECON_FILTER_ENABLED=false)")
+    else:
+        state = "주의" if econ.caution else "평온"
+        print(f"   오늘({econ.today}): {state} · {econ.reason}")
+        print(f"   대응: {econ.action} · 1회 비중 {econ.size_factor * 100:.0f}% · "
+              f"내장 일정 {econ.coverage_from} ~ {econ.coverage_to}")
+        for ln in econcal_lines(econ):
+            print(f"   · {ln}")
+        if econ.out_of_range:
+            print(f"   ⚠ 내장 일정이 끝났습니다({econ.coverage_to}). ECON_EVENTS 로 날짜를 더하세요.")
+    print()
+    print("   ※ 이 명령은 진입을 막는 것이 아니라, 무엇이 막을지 눈으로 확인하는 점검입니다.")
+    return 0
+
+
 def cmd_check(s: Settings) -> int:
     print_settings(s)
     if not s.has_credentials:
@@ -396,9 +481,20 @@ def cmd_signal(s: Settings, base_override: Optional[int] = None) -> int:
         print(f"   · 거래량: {'통과' if d.volume_ok else '막힘'} — {d.volume_reason}")
     if d.factor_enabled:
         print(f"   · 팩터  : {'통과' if d.factor_ok else '막힘'} — {d.factor_reason}")
+    # 안전장치 — 공시·거래정지·공매도·경제캘린더
+    blocked = False
+    try:
+        guards = build_guards(s, demo=not s.has_credentials)
+        gd = guards.check_entry(s.symbol, s.symbol_name)
+        blocked = bool(gd.blocked)
+        print(f"   · 안전장치: {'차단' if blocked else '통과'} — {gd.reason}")
+        if 0 < gd.size_factor < 1.0:
+            print(f"     오늘은 1회 매수 비중을 {gd.size_factor * 100:.0f}%로 줄입니다(경제캘린더).")
+    except Exception as e:  # noqa: BLE001 - 점검 명령이 예외로 끝나지 않게
+        print(f"   · 안전장치: 확인 실패({e}) — 판단 보류")
     line()
     print("   ※ 필터는 '신규 진입'만 막습니다. 보유 중이면 익절·손절·청산은 그대로 동작합니다.")
-    return 0 if d.ok else 2
+    return 0 if (d.ok and not blocked) else 2
 
 
 def cmd_once(s: Settings, demo: bool = False) -> int:
@@ -431,6 +527,19 @@ def cmd_once(s: Settings, demo: bool = False) -> int:
     flt = snap.get("filters") or {}
     if flt:
         print(f"   진입 필터: {flt.get('label', '—')} — {flt.get('reason', '')}")
+    gd = snap.get("guards") or {}
+    if gd.get("enabled"):
+        econ = gd.get("econ") or {}
+        sup = gd.get("supply") or {}
+        dis = gd.get("disclosure") or {}
+        sh = gd.get("shorts") or {}
+        print(f"   안전장치: 수급 {'켜짐' if sup.get('enabled') else '꺼짐'} · "
+              f"공시 {(dis.get('mode') or 'manual')} · "
+              f"공매도 자료 {sh.get('data', 0)}종목 · 1회 비중 {gd.get('size_factor', 1) * 100:.0f}%")
+        if econ.get("enabled"):
+            print(f"   경제캘린더: {econ.get('today')} — {econ.get('reason')}")
+        if gd.get("blocks"):
+            print(f"   안전장치가 막은 사이클: {gd['blocks']}회")
     for a in snap.get("actions", []) or []:
         print(f"   · {a}")
     for e in snap.get("events", []) or []:
@@ -481,6 +590,12 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
         print(f"   {s.symbol_name}({s.symbol}) · {engine.rule.emoji} {engine.rule.label}")
     print(f"   1회 {fmt_won(s.per_order_krw)} · 하루 {fmt_won(s.daily_limit_krw)} · "
           f"손실 -{s.daily_loss_limit_pct:.1f}% 정지 · 폴링 {s.poll_seconds:.0f}초")
+    if engine.guards is not None:
+        print(f"   안전장치: ①수급(+{s.supply_bonus_points:.0f}점) · ②공시({(engine.guards.disclosure.mode if engine.guards.disclosure else 'off')}) · "
+              f"③경제캘린더({engine.guards.econ_action})")
+        econ = engine.guards.econ()
+        if econ.caution:
+            print(f"   ⚠ {econ.reason}")
     print("   중지: Ctrl+C")
     line()
     i = 0
@@ -520,6 +635,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--once", action="store_true", help="한 사이클만")
     p.add_argument("--signal", action="store_true", help="지금 필터를 통과하는 자리인지 확인")
     p.add_argument("--scan", action="store_true", help="다종목 스캐너 — 관심종목 순위표와 1등 종목")
+    p.add_argument("--guards", action="store_true", help="안전장치 점검 — 수급·DART 공시·경제캘린더")
     p.add_argument("--status", action="store_true", help="마지막 상태")
     p.add_argument("--reset", action="store_true", help="오늘 상태 초기화")
     p.add_argument("--demo", action="store_true", help="오프라인 가상 시세")
@@ -544,6 +660,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_backtest(s, args.days, args.base)
     if args.scan:
         return cmd_scan(s, demo=args.demo)
+    if args.guards:
+        return cmd_guards(s, demo=args.demo)
     if args.status:
         return cmd_status(s)
     if args.reset:
@@ -561,6 +679,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     print("   --check     설정·토스 API 점검")
     print("   --plan      오늘의 매수 사다리")
     print("   --scan      다종목 스캐너 — 관심종목 순위표(1등 종목)")
+    print("   --guards    안전장치 점검 — 수급·공시·경제캘린더")
     print("   --signal    지금 필터를 통과하는지(추세·거래량·팩터)")
     print("   --backtest  섀도 계좌 20/60일")
     print("   --run       자동매매 시작 (기본 모의)")

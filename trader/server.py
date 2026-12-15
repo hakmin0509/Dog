@@ -35,6 +35,17 @@ pre{background:#0B0D11;border:1px solid var(--line);border-radius:10px;padding:1
 </div>
 <script>
 async function tick(){
+  /* 안전장치 한 줄 — 공시 차단·경제캘린더 주의·오늘 비중 */
+  function guardText(s){
+    const g = s.guards || {};
+    if (!g.enabled) return '꺼짐';
+    const econ = g.econ || {};
+    const bits = [];
+    if (econ.caution) bits.push(econ.action === 'hold' ? '진입 보류' : econ.action === 'reduce' ? '비중 ' + Math.round((econ.size_factor || 1) * 100) + '%' : '주의');
+    if ((g.blocks || 0) > 0) bits.push('차단 ' + g.blocks + '회');
+    if (econ.events && econ.events.length) bits.push(econ.events.map(e => e.label).join('·'));
+    return bits.length ? bits.join(' · ') : '평온 (' + ((g.disclosure || {}).mode === 'opendart' ? 'DART 연동' : '수동 목록') + ')';
+  }
   try{
     const r = await fetch('/api/status'); const s = await r.json();
     const rows = [
@@ -45,6 +56,7 @@ async function tick(){
       ['보유', (s.qty||0) + '주 · 평단 ' + Number(s.avg_price||0).toLocaleString('ko-KR') + '원'],
       ['오늘 손익', (s.day_pnl_pct>0?'+':'') + (s.day_pnl_pct||0) + '%'],
       ['킬스위치', (s.risk && s.risk.halted) ? '작동' : '정상'],
+      ['안전장치', guardText(s)],
     ];
     document.getElementById('summary').innerHTML = rows.map(([k,v]) =>
       '<div class="kv"><span class="k">'+k+'</span><span class="v">'+v+'</span></div>').join('');
@@ -72,12 +84,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/status"):
             path = STATE_DIR / "status.json"
             if not path.exists():
-                self._send(404, b'{"error":"status.json 없음"}', "application/json; charset=utf-8")
+                self._send(404, '{"error":"status.json 없음"}'.encode("utf-8"), "application/json; charset=utf-8")
                 return
             try:
                 self._send(200, path.read_bytes(), "application/json; charset=utf-8")
             except OSError:
-                self._send(500, b'{"error":"읽기 실패"}', "application/json; charset=utf-8")
+                self._send(500, '{"error":"읽기 실패"}'.encode("utf-8"), "application/json; charset=utf-8")
             return
         if self.path in ("/", "/index.html"):
             self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")

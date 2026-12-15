@@ -25,6 +25,7 @@ cp .env.example .env          # 윈도우: copy .env.example .env
 python bot.py --check         # 토큰·계좌·시세 점검 (주문 없음)
 python bot.py --plan          # 오늘의 매수 사다리
 python bot.py --scan          # 다종목 스캐너 — 관심종목 순위표와 1등 종목
+python bot.py --guards        # 안전장치 점검 — 수급·DART 공시·경제캘린더
 python bot.py --signal        # 지금 필터(추세·거래량·팩터)를 통과하는 자리인지
 python bot.py --backtest      # 섀도 계좌 20일
 python bot.py --run           # 자동매매 시작 (모의)
@@ -162,6 +163,10 @@ python bot.py --scan --demo    # 키 없이 가상 시세로 같은 표 (같은 
 | 거래량 급증 필터 | 20일 평균 × 1.3 | 거래량 없는 가짜 돌파 차단 |
 | qlib 팩터 점수 | 55점 이상 | 모멘텀·효율·레인지 점수 미달이면 진입 차단 |
 | 다종목 스캐너 | 관심종목 50개 · 180초 | 1주 살 수 있는 종목 중 팩터 1등만 진입, 보유 중에는 스캔 중지 |
+| ① 수급 가산점 | 외국인·기관 5일 · 최대 +8점 | 순매수 종목을 순위에서 올림(막지 않음) · 거래정지 종목은 제외 |
+| ① 공매도 회피 | 기준 10% | 지정·기준 초과 종목 제외, 자료가 없으면 판단 보류 |
+| ② DART 악재 공시 | 최근 7일 | 유상증자·CB·BW·불성실공시·관리종목·거래정지 → 진입 제외 |
+| ③ 경제캘린더 | warn / reduce / hold | FOMC·미 CPI·고용·금통위 날 경고·비중 축소·진입 보류 |
 | 가격 이상치 | ±30% | 현재가와 동떨어진 지정가 거부 |
 | rate limit 방어 | 요청 간 0.15초 | 429면 Retry-After/백오프로 최대 4회 |
 | 중복 주문 방지 | 같은 칸 5초 | 연타·재시작 중복 전송 차단 |
@@ -188,11 +193,15 @@ python bot.py --backtest --days 60
 
 ```
 trader/
-  bot.py           명령줄 (--check/--plan/--scan/--signal/--backtest/--run/--once/--status/--reset/--demo)
-  engine.py        사이클: 시세 → 다종목 스캔 → 리스크 게이트 → 주문 → 기록
+  bot.py           명령줄 (--check/--plan/--scan/--guards/--signal/--backtest/--run/--once/--status/--reset/--demo)
+  engine.py        사이클: 시세 → 다종목 스캔 → 리스크·안전장치 게이트 → 주문 → 기록
   scanner.py       다종목 스캐너: 관심종목 · 가격/필터 판정 · 1등 선택 · 데모 시세
   risk.py          킬스위치·한도·트레일링·본전·급락
   filters.py       진입 필터 (추세·거래량·qlib 팩터 점수)
+  guards.py        안전장치 묶음 — 수급·공시·경제캘린더를 한 판단으로
+  supply.py        ① 수급(네이버 금융 공개 JSON) · 거래상태 · 공매도 주의 목록
+  disclosure.py    ② DART 악재 공시 (OpenDART + 수동 목록)
+  econcal.py       ③ 경제캘린더 — FOMC·CPI·고용·금통위·동시만기 내장 일정
   strategies.py    전략 3종·호가단위·사다리 계산
   shadow.py        섀도 계좌 시뮬레이션
   toss_client.py   토스 Open API (OAuth2·계좌·시세·캔들·잔고·주문)
@@ -200,7 +209,7 @@ trader/
   config.py        .env 로딩·안전 기본값
   Dockerfile · docker-compose.yml
   .env.example
-  tests/           test_core · test_filters · test_scanner (113개)
+  tests/           test_core · test_filters · test_scanner · test_guards (188개)
 ```
 
 ## 7. 알아 둘 한계
@@ -211,3 +220,8 @@ trader/
 - 호가창(orderbook)은 토스 API에 없습니다.
 - 다종목 스캐너는 **여러 종목을 동시에 보유하지 않습니다.** 한 번에 한 종목(팩터 1등)만 담고,
   보유 중에는 새 종목을 찾지 않습니다. 포트폴리오 분산은 다음 단계입니다.
+- 공매도 비중은 **무료 공개 API가 없어** 직접 지정(`SHORTS_AVOID`)·파일(`SHORTS_DATA_FILE`·`SHORTS_DATA_URL`)로만 받습니다.
+  KRX 정보데이터시스템은 세션·스크립트 인증으로 자동 수집이 막혀 있습니다. 자료가 없으면 막지 않고 판단 보류입니다.
+- DART는 **보고서 이름의 키워드**만 봅니다(본문 판독 아님). 키가 없으면 수동 목록(`DISCLOSURE_BLOCK`)만 적용합니다.
+- 경제캘린더 내장 일정은 **2026-11 ~ 2027-12** 입니다. 그 뒤는 `ECON_EVENTS` 로 채우세요(범위를 벗어나면 status.json 에 표시).
+  국내 통계(소비자물가·수출입)는 발표일이 달마다 달라 넣지 않았습니다.

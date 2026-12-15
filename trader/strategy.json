@@ -90,6 +90,40 @@
     ],
     "_note": "기본 50종목은 2026-12-14 종가 기준으로 1회 5만 원으로 1주 이상 살 수 있는 유동성 종목입니다(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 15개 섹터). 스캔 주기 180초는 50종목×0.15초(약 7.5초) 대비 호출 점유율 4% 수준으로 토스 429에 안전합니다. WATCHLIST 값을 비우면 스캐너가 꺼지고 TOSS_SYMBOL 한 종목만 봅니다."
   },
+  "safeguards": {
+    "supply": {
+      "enabled": true,
+      "source": "naver_finance_trend_api (m.stock.naver.com — 키 불필요)",
+      "lookback_days": 5,
+      "bonus_points_max": 8,
+      "check_trading_status": true,
+      "_note": "외국인·기관 순매매(5영업일)가 거래량 대비 플러스면 팩터 점수에 최대 +8점을 더해 순위를 정합니다. 거래정지·투자경고 종목은 제외하고, 조회 실패는 차단이 아니라 '판단 보류(통과)'입니다."
+    },
+    "shorts": {
+      "enabled": true,
+      "max_ratio_pct": 10.0,
+      "manual": "",
+      "data_file": "",
+      "_note": "공매도 비중이 기준 이상이면 진입 제외. 무료 공개 API가 없어 직접 지정(SHORTS_AVOID)이나 KRX에서 내려받은 파일(SHORTS_DATA_FILE·SHORTS_DATA_URL)을 씁니다. 자료가 없으면 막지 않고 판단 보류로 둡니다."
+    },
+    "disclosure": {
+      "enabled": true,
+      "mode": "opendart(DART_API_KEY) 또는 manual(DISCLOSURE_BLOCK)",
+      "lookback_days": 7,
+      "block_keywords": ["유상증자", "전환사채(CB)", "신주인수권부사채(BW)", "교환사채", "감자", "불성실공시", "관리종목", "거래정지", "상장폐지", "실질심사", "횡령", "배임", "영업정지", "회생절차", "파산", "감사의견 거절", "투자경고", "단기과열"],
+      "warn_keywords": ["소송", "최대주주 변경", "공급계약 해지", "채무불이행", "전환가액 조정"],
+      "_note": "DART_API_KEY 가 있으면 OpenDART 공시 목록(최근 7일)에서 악재 키워드를 찾아 진입을 막습니다. 키가 없으면 수동 목록만 적용하고, 그것도 없으면 '판단 보류'입니다."
+    },
+    "economic_calendar": {
+      "enabled": true,
+      "action": "warn | reduce | hold",
+      "reduce_pct": 50,
+      "prev_day_warning": true,
+      "builtin_range": "2026-11 ~ 2027-12",
+      "events": ["FOMC (federalreserve.gov)", "미국 CPI (bls.gov)", "미국 고용보고서 (bls.gov)", "한은 금통위 (bok.or.kr)", "선물옵션 동시만기 (3·6·9·12월 둘째 목요일)"],
+      "_note": "미국 발표(FOMC·CPI·고용)는 발표 다음 한국 거래일, 금통위는 결정 당일을 변동성 주의일로 봅니다. reduce 면 1회 매수 수량을 줄이고, hold 면 신규 진입을 보류합니다. 일정은 ECON_EVENTS 로 덧붙입니다."
+    }
+  },
   "trailing_stop": {
     "enabled": true,
     "percent": 1.2

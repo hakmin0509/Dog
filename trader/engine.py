@@ -20,10 +20,12 @@ from typing import Any, Dict, List, Optional
 
 try:  # 패키지 실행과 단독 실행을 모두 지원
     from .filters import FilterDecision, MarketFilter, filter_settings
+    from .guards import GuardDecision, build_guards
     from .risk import Limits, RiskManager, now_kst
     from .strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 except ImportError:  # pragma: no cover - 단독 실행 경로
     from filters import FilterDecision, MarketFilter, filter_settings
+    from guards import GuardDecision, build_guards
     from risk import Limits, RiskManager, now_kst
     from strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 
@@ -277,6 +279,7 @@ class Engine:
         risk: Optional[RiskManager] = None,
         state_dir: Optional[Path] = None,
         scanner=None,
+        guards=None,
     ):
         self.broker = broker
         self.s = settings
@@ -319,6 +322,19 @@ class Engine:
         self.scan_skipped: str = ""
         self.scanned_symbol: Optional[str] = None   # 스캐너가 고른 종목이면 BASE_PRICE 를 쓰지 않는다
         self._scan_at: float = 0.0           # 마지막 스캔 시각(monotonic)
+
+        # ── 안전장치 (① 수급 · ② DART 공시 · ③ 경제캘린더) ──
+        self.guards = guards
+        self.guard_decision: Optional[GuardDecision] = None
+        self.guard_blocks: int = 0           # 오늘 안전장치로 막힌 사이클 수
+        self._guard_logged: set = set()
+        self.size_factor: float = 1.0        # 오늘 1회 매수 비중 배수(경제캘린더)
+        if self.guards is None:
+            try:
+                self.guards = build_guards(settings, demo=str(getattr(broker, "mode", "") or "") == "paper")
+            except Exception as e:  # noqa: BLE001 - 안전장치 없이도 엔진은 돈다
+                log.warning("안전장치 초기화 실패 — 필터만으로 돌립니다: %s", e)
+                self.guards = None
 
     # ── 스캐너 ──────────────────────────────────────
     @property
@@ -407,6 +423,37 @@ class Engine:
                 data["name"] = res.winner.name
         return data
 
+    # ── 안전장치 (① 수급 · ② 공시 · ③ 경제캘린더) ─────
+    def guard_state(self) -> Dict[str, Any]:
+        """status.json 에 실을 안전장치 상태 — 오늘 경고·비중 축소·차단 사유까지."""
+        if self.guards is None:
+            return {"enabled": False}
+        try:
+            data: Dict[str, Any] = {"enabled": True, **(self.guards.as_dict() or {})}
+        except Exception as e:  # noqa: BLE001 - 상태 출력 때문에 매매를 세우지 않는다
+            return {"enabled": True, "error": str(e)}
+        data["blocks"] = self.guard_blocks
+        data["size_factor"] = round(float(self.size_factor or 1.0), 2)
+        if self.guard_decision is not None:
+            data["last"] = self.guard_decision.as_dict()
+        return data
+
+    def _guard_gate(self, price: float, now: Optional[datetime] = None) -> Optional[GuardDecision]:
+        """진입 순간의 안전장치 판정 — 공시·거래정지·공매도 차단과 오늘의 비중 배수."""
+        if self.guards is None:
+            return None
+        try:
+            day = now.date() if isinstance(now, datetime) else None
+            decision = self.guards.check_entry(
+                self.s.symbol, self.s.symbol_name, now=day
+            )
+        except Exception as e:  # noqa: BLE001 - 안전장치 오류로 매매를 세우지 않는다
+            log.warning("안전장치 판정 오류 — 통과로 처리: %s", e)
+            return None
+        self.guard_decision = decision
+        self.size_factor = float(decision.size_factor or 1.0)
+        return decision
+
     # ── 상태 ─────────────────────────────────────────
     @property
     def journal_path(self) -> Path:
@@ -443,6 +490,8 @@ class Engine:
             "filled_levels": self.filled_levels,
             "filters": self.filter_decision.as_dict() if self.filter_decision else self.filter_state(),
             "filter_blocks": self.filter_blocks,
+            "guards": self.guard_state(),
+            "size_factor": round(float(self.size_factor or 1.0), 2),
             "scanner": self.scan_state(),
             "risk": self.risk.status(),
             "api": {"min_interval": self.s.min_request_interval},
@@ -495,7 +544,9 @@ class Engine:
         self.filled_levels = []
         self.day = now_kst().strftime("%Y-%m-%d")
         self.filter_blocks = 0
+        self.guard_blocks = 0
         self._filter_logged.clear()
+        self._guard_logged.clear()
 
     # ── 한 사이클 ────────────────────────────────────
     def cycle(self, force: bool = False) -> Dict[str, Any]:
@@ -585,6 +636,18 @@ class Engine:
                         self.log_trade({"side": "FILTER", "price": price, "qty": 0,
                                         "reason": f"진입 차단 — {gate.reason}", "code": gate.code})
                     break
+                # ② 안전장치 — 공시·거래정지·공매도면 사지 않고, 오늘 변동성 주의면 비중을 줄인다
+                guard = self._guard_gate(price, now)
+                if guard is not None and guard.blocked:
+                    self.guard_blocks += 1
+                    actions.append({"action": "GUARD", "level": level.n, "code": guard.code,
+                                    "reason": guard.reason, "detail": guard.as_dict()})
+                    key = (self.day, guard.code)
+                    if key not in self._guard_logged:
+                        self._guard_logged.add(key)
+                        self.log_trade({"side": "GUARD", "price": price, "qty": 0,
+                                        "reason": f"안전장치 차단 — {guard.reason}", "code": guard.code})
+                    break
                 # 사다리는 위에서 아래로 — 이미 지나간 칸은 건너뛰지 않고 한 칸씩만
                 ok, why = self.risk.check_order("BUY", level.price, level.qty, current_price=price, level=level.n)
                 if not ok:
@@ -592,15 +655,20 @@ class Engine:
                     if "급락" in why or "킬" in why:
                         break
                     continue
-                res = self.broker.buy(level.price, level.qty, f"L{level.n}")
+                qty = int(level.qty)
+                factor = float(getattr(guard, "size_factor", 1.0) or 1.0) if guard is not None else 1.0
+                if factor < 1.0 and qty > 1:
+                    qty = max(1, int(round(qty * factor)))
+                note = "" if qty == int(level.qty) else f" · 변동성 주의로 {factor * 100:.0f}% 축소"
+                res = self.broker.buy(level.price, qty, f"L{level.n}")
                 if res.get("ok"):
-                    self.risk.note_order("BUY", res["filled_price"], level.qty, level.n)
+                    self.risk.note_order("BUY", res["filled_price"], qty, level.n)
                     self.filled_levels.append(level.n)
                     if self.entry_time is None:
                         self.entry_time = now_kst()
-                    actions.append({"action": "BUY", "level": level.n, "price": res["filled_price"], "qty": level.qty})
-                    self.log_trade({"side": "BUY", "price": res["filled_price"], "qty": level.qty,
-                                    "level": level.n, "reason": f"{level.n}차 분할매수"})
+                    actions.append({"action": "BUY", "level": level.n, "price": res["filled_price"], "qty": qty})
+                    self.log_trade({"side": "BUY", "price": res["filled_price"], "qty": qty,
+                                    "level": level.n, "reason": f"{level.n}차 분할매수{note}"})
                 else:
                     actions.append({"action": "ERROR", "level": level.n, "reason": res.get("error", "")})
                 break   # 한 사이클에는 한 칸만
@@ -660,5 +728,8 @@ def build_engine(settings, demo: bool = False) -> Engine:
         except ImportError:  # pragma: no cover
             from scanner import build_scanner
 
-        scanner = build_scanner(settings, broker, demo=demo)
-    return Engine(broker, settings, state_dir=Path(settings.state_dir), scanner=scanner)
+        guards = build_guards(settings, demo=demo or not settings.has_credentials)
+        scanner = build_scanner(settings, broker, demo=demo, guards=guards)
+    else:
+        guards = build_guards(settings, demo=demo or not settings.has_credentials)
+    return Engine(broker, settings, state_dir=Path(settings.state_dir), scanner=scanner, guards=guards)

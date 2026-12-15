@@ -297,6 +297,17 @@
   .steps .d{color:var(--sub); font-size:11.3px; margin-top:2px; display:block}
 
   .muted{color:var(--sub); font-size:11.5px}
+  /* ── 무료 사이트 바로가기 ──────────────── */
+  .sites{display:grid; gap:8px; grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+  .sites a{
+    display:flex; flex-direction:column; gap:2px; padding:10px 11px; border-radius:11px;
+    border:1px solid var(--line); background:var(--panel2); text-decoration:none; border-bottom:1px solid var(--line);
+  }
+  .sites a:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line)); background:var(--accent-weak)}
+  .sites a .tag{font-size:9.5px; font-weight:800; color:var(--accent2); letter-spacing:0}
+  .sites a b{font-size:12.5px; color:var(--ink); letter-spacing:-.02em}
+  .sites a .u{font-family:var(--mono); font-size:10.5px; color:var(--sub)}
+  .sites a .d{font-size:11px; color:var(--sub); line-height:1.45; margin-top:2px}
   .toast{
     position:fixed; left:50%; bottom:24px; transform:translate(-50%,12px); z-index:80;
     background:var(--ink); color:var(--bg); font-size:12.5px; font-weight:800; padding:10px 16px; border-radius:10px;
@@ -339,6 +350,7 @@
       <div class="row"><span>실행 모드</span><b class="ok">모의 (주문 잠금)</b></div>
       <div class="row"><span>토스 API</span><b>준비</b></div>
       <div class="row"><span>킬스위치</span><b>정상</b></div>
+      <div class="row"><span>안전장치</span><b id="railGuard">—</b></div>
       <div class="row"><span>1회 한도</span><b>50,000원</b></div>
     </div>
     <p class="muted" style="margin:10px 4px 0;line-height:1.5">입력한 값은 브라우저 밖으로 나가지 않습니다.</p>
@@ -444,12 +456,33 @@
               </div>
               <div class="tw">
                 <table>
-                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>추세</th><th>거래량</th><th>qlib</th></tr></thead>
-                  <tbody id="dScanBody"><tr><td colspan="6" class="muted">계산 중…</td></tr></tbody>
+                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>추세</th><th>거래량</th><th>qlib</th><th>수급</th></tr></thead>
+                  <tbody id="dScanBody"><tr><td colspan="7" class="muted">계산 중…</td></tr></tbody>
                 </table>
               </div>
               <div id="dScanWinner"></div>
-              <p class="hint">표는 <b>시뮬레이션</b>입니다. 실제 순위는 PC 엔진에서 <span class="mono">python bot.py --scan</span> 으로 확인합니다.</p>
+              <p class="hint">표는 <b>시뮬레이션</b>입니다(수급도 가상). 실제 순위는 PC 엔진에서 <span class="mono">python bot.py --scan</span> 으로 확인합니다.</p>
+            </div>
+
+            <div class="card">
+              <h2><span class="n">06</span>안전장치 상태<span class="right" id="guardRight">수급 · 공시 · 경제캘린더</span></h2>
+              <div class="checklist" id="dGuard"></div>
+              <p class="hint">켜고 끄는 곳은 <b>전략 설계 → G 진입 필터</b>입니다. PC 엔진은 <span class="mono">python bot.py --guards</span> 로 같은 내용을 실데이터로 점검합니다.</p>
+            </div>
+
+            <div class="card">
+              <h2><span class="n">07</span>무료 사이트 바로가기<span class="right">국내주식 단타에 쓰는 곳</span></h2>
+              <p class="lead" style="margin-bottom:10px">“주식투자 무료 사이트 TOP15” 중 <b>국내 단타</b>에 바로 쓰는 곳만 골랐습니다. 새 탭에서 열립니다.</p>
+              <div class="sites">
+                <a href="http://data.krx.co.kr/" target="_blank" rel="noopener noreferrer"><span class="tag">① 수급</span><b>KRX 정보데이터시스템</b><span class="u">data.krx.co.kr</span><span class="d">외국인·기관 순매수, 공매도 잔고 — 수급 가산점의 원자료</span></a>
+                <a href="https://dart.fss.or.kr/" target="_blank" rel="noopener noreferrer"><span class="tag">② 공시</span><b>DART 전자공시</b><span class="u">dart.fss.or.kr</span><span class="d">유상증자·CB·불성실공시·관리종목 — 악재 공시 회피의 원자료</span></a>
+                <a href="https://kr.investing.com/economic-calendar/" target="_blank" rel="noopener noreferrer"><span class="tag">③ 일정</span><b>인베스팅닷컴 경제캘린더</b><span class="u">investing.com</span><span class="d">FOMC·CPI·고용보고서 발표 일정 — 경제캘린더 필터의 원자료</span></a>
+                <a href="https://ecos.bok.or.kr/" target="_blank" rel="noopener noreferrer"><span class="tag">③ 금리</span><b>한국은행 ECOS</b><span class="u">ecos.bok.or.kr</span><span class="d">기준금리·환율·국내 통계 — 금통위와 금리 흐름</span></a>
+                <a href="https://finance.naver.com/research/" target="_blank" rel="noopener noreferrer"><span class="tag">리포트</span><b>네이버페이 증권 리서치</b><span class="u">finance.naver.com/research</span><span class="d">증권사 리포트·목표주가·투자의견</span></a>
+                <a href="https://consensus.hankyung.com/" target="_blank" rel="noopener noreferrer"><span class="tag">리포트</span><b>한경 컨센서스</b><span class="u">consensus.hankyung.com</span><span class="d">실적 컨센서스·목표주가 추이</span></a>
+                <a href="https://comp.fnguide.com/" target="_blank" rel="noopener noreferrer"><span class="tag">실적</span><b>컴퍼니가이드</b><span class="u">comp.fnguide.com</span><span class="d">재무제표·주주구성·실적 추이</span></a>
+                <a href="https://fred.stlouisfed.org/" target="_blank" rel="noopener noreferrer"><span class="tag">미국</span><b>FRED</b><span class="u">fred.stlouisfed.org</span><span class="d">미국 금리·실업률·물가 — 밤사이 변동</span></a>
+              </div>
             </div>
           </div>
         </div>
@@ -593,6 +626,57 @@
                 <input type="range" id="f-qlibmin" min="0" max="90" step="5" aria-label="팩터 기준 점수">
               </div>
 
+              <div class="hr"></div>
+              <p class="lead" style="margin:2px 0 8px">여기에 더해 <b>수급·공시·경제캘린더</b>가 한 번 더 거릅니다. 공시·거래정지·공매도로 막히면 사지 않고, 오늘 지표가 나오는 날은 비중을 줄입니다.</p>
+
+              <div class="switchrow">
+                <div><div class="t">① 수급 — 외국인·기관 순매수 <span class="badge acc" style="font-size:9px">가산점</span></div><div class="d">최근 <b>5영업일</b> 외국인·기관 순매매가 거래량 대비 플러스면 팩터 점수에 <b id="supplyBonusLabel">+8</b>점까지 더합니다 · <b>거래정지</b> 종목은 제외</div></div>
+                <label class="sw"><input type="checkbox" id="f-supply" aria-label="수급 필터"><span></span></label>
+              </div>
+              <div class="field" id="supplyWrap">
+                <div class="lab">최대 가산점 <span class="v" id="supplyBonusVal">+8점</span></div>
+                <input type="range" id="f-supplybonus" min="0" max="15" step="1" aria-label="수급 가산점">
+                <p class="note">엔진은 네이버 금융 공개 시세로 외국인·기관 순매매량을 읽습니다(키 불필요). 조회가 실패하면 막지 않고 <b>판단 보류</b>로 둡니다.</p>
+              </div>
+
+              <div class="switchrow">
+                <div><div class="t">① 공매도 주의 종목 회피</div><div class="d">공매도 비중 <b id="shortsMaxLabel">10</b>% 이상이거나 직접 지정한 종목은 진입 제외 — 자료가 없으면 막지 않고 <b>판단 보류</b></div></div>
+                <label class="sw"><input type="checkbox" id="f-shorts" aria-label="공매도 회피"><span></span></label>
+              </div>
+              <div class="field" id="shortsWrap">
+                <div class="lab">기준 비중 <span class="v" id="shortsMaxVal">10%</span></div>
+                <input type="range" id="f-shortsmax" min="2" max="30" step="1" aria-label="공매도 기준 비중">
+                <label for="f-shortslist" style="margin-top:8px">직접 지정 <span class="v" id="shortsCount">0개</span></label>
+                <div class="inp sm"><input id="f-shortslist" type="text" autocomplete="off" spellcheck="false" placeholder="001440:잔고급증,005930" aria-label="공매도 주의 종목"></div>
+              </div>
+
+              <div class="switchrow">
+                <div><div class="t">② DART 악재 공시 회피 <span class="badge acc" style="font-size:9px">유상증자·CB·불성실</span></div><div class="d">유상증자·전환사채(CB)·BW·불성실공시·관리종목·거래정지 공시가 있으면 진입 제외</div></div>
+                <label class="sw"><input type="checkbox" id="f-dart" aria-label="DART 공시 필터"><span></span></label>
+              </div>
+              <div class="field" id="dartWrap">
+                <label for="f-blocklist">수동 차단 종목 <span class="v" id="blockCount">0개</span></label>
+                <div class="inp sm"><input id="f-blocklist" type="text" autocomplete="off" spellcheck="false" placeholder="000660:횡령, 005930" aria-label="공시 차단 종목"></div>
+                <p class="note">PC 엔진은 <span class="mono">DART_API_KEY</span> 가 있으면 최근 <b>7일</b> 공시를 자동으로 봅니다(무료 키: opendart.fss.or.kr). 키가 없으면 이 목록만 적용합니다 — 웹 화면은 공시를 조회하지 않습니다.</p>
+              </div>
+
+              <div class="switchrow">
+                <div><div class="t">③ 경제캘린더 변동성 주의</div><div class="d">FOMC·미국 CPI·고용보고서·한은 금통위 날은 <b>1회 매수 비중 축소</b> 또는 <b>신규 진입 보류</b> — 전날도 경고합니다</div></div>
+                <label class="sw"><input type="checkbox" id="f-econ" aria-label="경제캘린더 필터"><span></span></label>
+              </div>
+              <div class="field" id="econWrap">
+                <div class="lab">그날의 대응</div>
+                <div class="seg" id="f-econaction" role="group" aria-label="경제캘린더 대응">
+                  <button type="button" data-v="warn">경고만</button>
+                  <button type="button" data-v="reduce">비중 축소</button>
+                  <button type="button" data-v="hold">진입 보류</button>
+                </div>
+                <div class="lab" style="margin-top:8px">축소 비중 <span class="v" id="econPctVal">50%</span></div>
+                <input type="range" id="f-econpct" min="10" max="100" step="10" aria-label="축소 비중">
+                <p class="note">날짜는 <b>한국 거래일</b> 기준입니다. 미국 발표(FOMC·CPI·고용)는 발표 다음 한국장, 금통위는 결정 당일입니다. 내장 일정 <b>2026-11 ~ 2027-12</b> — <span class="mono">ECON_EVENTS</span> 로 덧붙입니다.</p>
+              </div>
+              <div id="guardStatus" style="margin-top:6px"></div>
+
               <div id="filterPass" style="margin-top:4px"></div>
               <div class="note"><span class="ic">i</span><div>필터가 셋 다 켜지면 서로 겹쳐 <b>진입이 크게 줄어듭니다</b>(가상 20일 기준 통과 1~2할). 진입이 너무 없으면 아래 <b>섀도 계좌 → 필터 효과</b>를 보고 기준 점수나 배수를 낮추거나 필터 하나를 끄세요.</div></div>
             </div>
@@ -615,8 +699,8 @@
 
               <div class="tw">
                 <table>
-                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>추세</th><th>거래량</th><th>qlib</th><th>판정</th></tr></thead>
-                  <tbody id="scanBody"><tr><td colspan="7" class="muted">계산 중…</td></tr></tbody>
+                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>추세</th><th>거래량</th><th>qlib</th><th>수급</th><th>판정</th></tr></thead>
+                  <tbody id="scanBody"><tr><td colspan="8" class="muted">계산 중…</td></tr></tbody>
                 </table>
               </div>
               <div id="scanWinner"></div>
@@ -1081,6 +1165,17 @@ var S = {
   volRatio: num(lsGet('volRatio',1.3),1.3),
   qlibFactor: lsGet('qlibFactor','1') === '1',
   qlibMin: num(lsGet('qlibMin',55),55),
+  supplyFilter: lsGet('supplyFilter','1') === '1',
+  supplyBonus: num(lsGet('supplyBonus',8),8),
+  shortsAvoid: lsGet('shortsAvoid','1') === '1',
+  shortsMax: num(lsGet('shortsMax',10),10),
+  shortsList: lsRaw('shortsList',''),
+  dartFilter: lsGet('dartFilter','1') === '1',
+  blockList: lsRaw('blockList',''),
+  econFilter: lsGet('econFilter','1') === '1',
+  econAction: lsGet('econAction','warn'),
+  econPct: num(lsGet('econPct',50),50),
+  econPrev: lsGet('econPrev','1') === '1',
   scanner: lsGet('scanner','1') === '1',
   watchlist: lsRaw('watchlist', watchDefaultText()),
   dailyLoss: num(lsGet('dailyLoss',3),3),
@@ -1098,6 +1193,84 @@ var S = {
 if (!STRATS[S.strat]) S.strat = 'simons';
 if (!STRATS[S.sStrat]) S.sStrat = 'simons';
 if (S.days !== 60) S.days = 20;
+if (['warn','reduce','hold'].indexOf(S.econAction) < 0) S.econAction = 'warn';
+
+/* ════════════════════════════════════════════════
+   0-b. 경제캘린더 · 무료 사이트 (엔진과 같은 날짜)
+   ════════════════════════════════════════════════ */
+/* ③ 경제캘린더 — 날짜는 한국 거래일 기준입니다.
+   FOMC·미국 CPI·고용보고서는 미국 발표 다음 한국 거래일, 금통위는 결정 당일입니다.
+   출처: federalreserve.gov(FOMC) · bls.gov(CPI·고용) · bok.or.kr(금통위) · KRX 동시만기 규칙.
+   파이썬 엔진의 trader/econcal.py 와 같은 일정입니다 — 한쪽을 고치면 다른 쪽도 함께 고치세요. */
+var ECON_EVENTS = [
+  ['2026-11-11','미국 CPI','high'],
+  ['2026-11-26','한은 금통위 기준금리','high'],
+  ['2026-12-07','미국 고용보고서','high'],
+  ['2026-12-10','FOMC 금리 결정·전망','high'],
+  ['2026-12-10','선물옵션 동시만기','mid'],
+  ['2026-12-11','미국 CPI','high'],
+  ['2026-12-23','한은 금융안정회의','mid'],
+  ['2027-01-11','미국 고용보고서','high'],
+  ['2027-01-14','미국 CPI','high'],
+  ['2027-01-14','한은 금통위 기준금리','high'],
+  ['2027-01-28','FOMC 금리 결정','high'],
+  ['2027-02-08','미국 고용보고서','high'],
+  ['2027-02-12','미국 CPI','high'],
+  ['2027-02-25','한은 금통위 기준금리','high'],
+  ['2027-03-08','미국 고용보고서','high'],
+  ['2027-03-11','미국 CPI','high'],
+  ['2027-03-11','선물옵션 동시만기','mid'],
+  ['2027-03-18','FOMC 금리 결정·전망','high'],
+  ['2027-03-25','한은 금융안정회의','mid'],
+  ['2027-04-05','미국 고용보고서','high'],
+  ['2027-04-09','한은 금통위 기준금리','high'],
+  ['2027-04-14','미국 CPI','high'],
+  ['2027-04-29','FOMC 금리 결정','high'],
+  ['2027-05-10','미국 고용보고서','high'],
+  ['2027-05-13','미국 CPI','high'],
+  ['2027-05-27','한은 금통위 기준금리','high'],
+  ['2027-06-07','미국 고용보고서','high'],
+  ['2027-06-10','FOMC 금리 결정·전망','high'],
+  ['2027-06-10','선물옵션 동시만기','mid'],
+  ['2027-06-11','미국 CPI','high'],
+  ['2027-06-23','한은 금융안정회의','mid'],
+  ['2027-07-05','미국 고용보고서','high'],
+  ['2027-07-15','미국 CPI','high'],
+  ['2027-07-15','한은 금통위 기준금리','high'],
+  ['2027-07-29','FOMC 금리 결정','high'],
+  ['2027-08-09','미국 고용보고서','high'],
+  ['2027-08-12','미국 CPI','high'],
+  ['2027-08-26','한은 금통위 기준금리','high'],
+  ['2027-09-06','미국 고용보고서','high'],
+  ['2027-09-09','선물옵션 동시만기','mid'],
+  ['2027-09-15','미국 CPI','high'],
+  ['2027-09-16','FOMC 금리 결정·전망','high'],
+  ['2027-09-23','한은 금융안정회의','mid'],
+  ['2027-10-11','미국 고용보고서','high'],
+  ['2027-10-15','미국 CPI','high'],
+  ['2027-10-15','한은 금통위 기준금리','high'],
+  ['2027-10-28','FOMC 금리 결정','high'],
+  ['2027-11-08','미국 고용보고서','high'],
+  ['2027-11-11','미국 CPI','high'],
+  ['2027-11-18','FOMC 금리 결정·전망','high'],
+  ['2027-11-25','한은 금통위 기준금리','high'],
+  ['2027-12-06','미국 고용보고서','high'],
+  ['2027-12-09','선물옵션 동시만기','mid'],
+  ['2027-12-13','미국 CPI','high'],
+  ['2027-12-23','한은 금융안정회의','mid']
+];
+
+/* ④ 무료 사이트 — 주식투자 무료 사이트 TOP15 중 국내 단타에 바로 쓰는 곳 */
+var SITES = [
+  {tag:'① 수급', name:'KRX 정보데이터시스템', url:'http://data.krx.co.kr/', d:'외국인·기관 순매수, 공매도 잔고 — 수급 가산점의 원자료'},
+  {tag:'② 공시', name:'DART 전자공시', url:'https://dart.fss.or.kr/', d:'유상증자·CB·불성실공시·관리종목 — 악재 공시 회피의 원자료'},
+  {tag:'③ 일정', name:'인베스팅닷컴 경제캘린더', url:'https://kr.investing.com/economic-calendar/', d:'FOMC·CPI·고용보고서 발표 일정 — 경제캘린더 필터의 원자료'},
+  {tag:'③ 금리', name:'한국은행 ECOS', url:'https://ecos.bok.or.kr/', d:'기준금리·환율·국내 통계 — 금통위 일정과 금리 흐름'},
+  {tag:'리포트', name:'네이버페이 증권 리서치', url:'https://finance.naver.com/research/', d:'증권사 리포트·목표주가·투자의견 모음'},
+  {tag:'리포트', name:'한경 컨센서스', url:'https://consensus.hankyung.com/', d:'실적 컨센서스·목표주가 추이 — 기대와 실제의 차이'},
+  {tag:'실적', name:'컴퍼니가이드', url:'https://comp.fnguide.com/', d:'재무제표·주주구성·실적 추이'},
+  {tag:'미국', name:'FRED', url:'https://fred.stlouisfed.org/', d:'미국 금리·실업률·물가 — 한국장에 오는 밤사이 변동'}
+];
 
 function save(){
   lsSet('theme', S.theme); lsSet('symbol', S.symbol); lsSet('name', S.name); lsSet('base', S.base);
@@ -1109,6 +1282,11 @@ function save(){
   lsSet('maxOrder', S.maxOrder); lsSet('dailyLoss', S.dailyLoss);
   lsSet('trendFilter', S.trendFilter?'1':'0'); lsSet('volFilter', S.volFilter?'1':'0');
   lsSet('volRatio', S.volRatio); lsSet('qlibFactor', S.qlibFactor?'1':'0'); lsSet('qlibMin', S.qlibMin);
+  lsSet('supplyFilter', S.supplyFilter?'1':'0'); lsSet('supplyBonus', S.supplyBonus);
+  lsSet('shortsAvoid', S.shortsAvoid?'1':'0'); lsSet('shortsMax', S.shortsMax); lsSet('shortsList', S.shortsList);
+  lsSet('dartFilter', S.dartFilter?'1':'0'); lsSet('blockList', S.blockList);
+  lsSet('econFilter', S.econFilter?'1':'0'); lsSet('econAction', S.econAction);
+  lsSet('econPct', S.econPct); lsSet('econPrev', S.econPrev?'1':'0');
   lsSet('scanner', S.scanner?'1':'0'); lsSet('watchlist', S.watchlist);
   lsSet('crash', S.crash); lsSet('crashWin', S.crashWin); lsSet('rate', S.rate);
   lsSet('days', S.days); lsSet('sStrat', S.sStrat);
@@ -1544,7 +1722,97 @@ function filterLabelOf(){
   if (S.trendFilter) on.push('추세');
   if (S.volFilter) on.push('거래량');
   if (S.qlibFactor) on.push('팩터');
+  if (S.supplyFilter) on.push('수급');
+  if (S.dartFilter) on.push('공시');
+  if (S.econFilter) on.push('일정');
   return on.length ? on.join(' · ') : '꺼짐';
+}
+
+/* ════════════════════════════════════════════════
+   3-b. 안전장치 — 수급 · 공매도 · 공시 · 경제캘린더
+   엔진(trader/guards.py)과 같은 규칙을 브라우저에서 흥내 낸다(가상).
+   ════════════════════════════════════════════════ */
+/* '001440:사유, 005930' → ['001440','005930'] */
+function codesOf(text){
+  var out = [], seen = {};
+  String(text || '').split(/[,\n;\t]+/).forEach(function(tok){
+    tok = tok.trim(); if (!tok) return;
+    var code = tok.split(':')[0].trim().replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+    if (code.length === 7 && code.charAt(0) === 'A') code = code.slice(1);
+    if (!/^\d{6}$/.test(code) || seen[code]) return;
+    seen[code] = 1; out.push(code);
+  });
+  return out;
+}
+function pad2(n){ return (n < 10 ? '0' : '') + n; }
+function isoOf(d){ return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+function todayIso(){ return isoOf(new Date()); }
+function shiftIso(iso, n){
+  var p = iso.split('-');
+  var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  d.setDate(d.getDate() + n);
+  return isoOf(d);
+}
+function nextWeekdayIso(iso){
+  var cur = iso;
+  for (var i = 0; i < 5; i++){
+    cur = shiftIso(cur, 1);
+    var p = cur.split('-');
+    var w = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay();
+    if (w !== 0 && w !== 6) return cur;
+  }
+  return cur;
+}
+
+/* 오늘의 변동성 주의 상태 — econcal.evaluate 와 같은 규칙 */
+function econState(){
+  var today = todayIso();
+  var evs = ECON_EVENTS.filter(function(e){ return e[0] === today; });
+  var nxt = nextWeekdayIso(today);
+  var tomorrow = ECON_EVENTS.filter(function(e){ return e[0] === nxt; });
+  var upcoming = ECON_EVENTS.filter(function(e){ return e[0] > today; }).slice(0, 4);
+  var high = evs.some(function(e){ return e[2] === 'high'; });
+  var caution = evs.length > 0 || (S.econPrev && tomorrow.length > 0);
+  var action = 'warn', factor = 1, blocked = false, reason = '오늘·내일 주요 지표 일정 없음';
+  if (evs.length){
+    var names = evs.map(function(e){ return e[1]; }).join(' · ');
+    if (high){
+      action = S.econAction;
+      if (action === 'hold'){ factor = 0; blocked = true; reason = '변동성 주의일 — ' + names + ' · 오늘은 신규 진입 보류'; }
+      else if (action === 'reduce'){ factor = Math.max(0.1, Math.min(1, S.econPct / 100)); reason = '변동성 주의일 — ' + names + ' · 1회 매수 ' + Math.round(factor * 100) + '%로 축소'; }
+      else { reason = '변동성 주의일 — ' + names + ' · 경고만(진입은 그대로)'; }
+    } else {
+      reason = '변동성 주의(중간) — ' + names + ' · 경고만';
+    }
+  } else if (caution){
+    reason = '내일 ' + tomorrow.map(function(e){ return e[1]; }).join(' · ') + ' — 오늘 진입은 경고';
+  }
+  return { today: today, events: evs, tomorrow: tomorrow, upcoming: upcoming, caution: caution,
+           high: high, action: action, factor: factor, blocked: blocked, reason: reason };
+}
+
+/* 수급(가상) — 같은 종목코드는 언제나 같은 값. 실제 수급은 PC 엔진이 네이버 금융에서 읽는다. */
+function supplyOf(item, series){
+  var r = scanRng(scanSeed('sup|' + item.code));
+  var vol = avgOf(series.vols, 0, series.vols.length) || 0;
+  var tilt = r() * 2 - 0.9;                       // -0.9 ~ +1.1
+  var organTilt = r() * 2 - 1;
+  var foreign = Math.round(vol * 0.05 * tilt * 5);
+  var organ = Math.round(vol * 0.02 * organTilt * 5);
+  var volSum = vol * 5;
+  var ratio = volSum > 0 ? (foreign + organ) / volSum : null;
+  var verdict = (foreign > 0 && organ > 0) ? 'inflow' : (foreign < 0 && organ < 0) ? 'outflow' : 'mixed';
+  var bonus = 0;
+  if (S.supplyFilter && ratio != null && ratio > 0 && verdict !== 'outflow'){
+    bonus = Math.round(S.supplyBonus * Math.min(1, ratio / 0.03) * 10) / 10;
+  }
+  return { foreign: foreign, organ: organ, ratio: ratio, verdict: verdict, bonus: bonus };
+}
+
+function supplyLabel(sup){
+  if (!sup) return '—';
+  var tag = { inflow: '순매수', outflow: '순매도', mixed: '엇갈림', flat: '중립' }[sup.verdict] || '—';
+  return sup.bonus ? tag + ' +' + sup.bonus.toFixed(1) : tag;
 }
 
 /* ════════════════════════════════════════════════
@@ -1673,34 +1941,50 @@ function scanMetrics(item){
   if (S.trendFilter && !trendOk) fails.push('추세');
   if (S.volFilter && !(ratio != null && ratio >= S.volRatio)) fails.push('거래량');
   if (S.qlibFactor && score < S.qlibMin) fails.push('팩터');
+  var sup = supplyOf(item, s);
+  var bonus = S.supplyFilter ? sup.bonus : 0;
+  var disclosed = S.dartFilter && codesOf(S.blockList).indexOf(item.code) >= 0;
+  var shorted = S.shortsAvoid && codesOf(S.shortsList).indexOf(item.code) >= 0;
+  if (disclosed) fails.push('공시');
+  if (shorted) fails.push('공매도');
+  var shortRatio = null;
+  if (S.shortsAvoid && codesOf(S.shortsList).indexOf(item.code) < 0){
+    var sr = scanRng(scanSeed('short|' + item.code));
+    shortRatio = Math.round(sr() * 140) / 10;      // 0 ~ 14% (가상)
+    if (shortRatio >= S.shortsMax) fails.push('공매도');
+  }
   var why = !affordable ? '한도 초과' : (fails.length ? fails.join('·') : '');
   return {
     code: item.code, name: item.name, price: price,
-    trendOk: trendOk, ratio: ratio, score: score,
+    trendOk: trendOk, ratio: ratio, score: score, bonus: bonus,
+    total: score + bonus, supply: sup, shortRatio: shortRatio,
+    disclosed: disclosed, shorted: shorted,
     affordable: affordable, ok: affordable && !fails.length, why: why, rank: 0
   };
 }
 
-/* 관심종목 전체 — 통과 종목을 팩터 점수 순으로, 탈락은 뒤에 */
+/* 관심종목 전체 — 통과 종목을 (팩터+수급) 점수 순으로, 탈락은 뒤에 */
 function scanData(){
   var items = parseWatchItems(S.watchlist);
   var rows = items.map(scanMetrics);
   var passed = rows.filter(function(r){ return r.ok; })
-    .sort(function(a, b){ return (b.score - a.score) || ((b.ratio || 0) - (a.ratio || 0)) || (a.code < b.code ? -1 : 1); });
-  var rest = rows.filter(function(r){ return !r.ok; }).sort(function(a, b){ return b.score - a.score; });
+    .sort(function(a, b){ return (b.total - a.total) || ((b.ratio || 0) - (a.ratio || 0)) || (a.code < b.code ? -1 : 1); });
+  var rest = rows.filter(function(r){ return !r.ok; }).sort(function(a, b){ return b.total - a.total; });
   passed.forEach(function(r, i){ r.rank = i + 1; });
   return { items: items, rows: passed.concat(rest), passed: passed, winner: passed.length ? passed[0] : null, tally: scanTally(rows) };
 }
 
 /* 50종목 전체 요약 — 통과·탈락 사유별 개수(탈락 사유는 서로 겹칠 수 있다) */
 function scanTally(rows){
-  var t = { total: rows.length, pass: 0, over: 0, trend: 0, volume: 0, factor: 0 };
+  var t = { total: rows.length, pass: 0, over: 0, trend: 0, volume: 0, factor: 0, news: 0, shortage: 0 };
   rows.forEach(function(r){
     if (r.ok){ t.pass++; return; }
     if (!r.affordable){ t.over++; return; }
     if (S.trendFilter && !r.trendOk) t.trend++;
     if (S.volFilter && !(r.ratio != null && r.ratio >= S.volRatio)) t.volume++;
     if (S.qlibFactor && r.score < S.qlibMin) t.factor++;
+    if (r.disclosed) t.news++;
+    if (r.shorted || (r.shortRatio != null && r.shortRatio >= S.shortsMax)) t.shortage++;
   });
   return t;
 }
@@ -1720,15 +2004,17 @@ function scanRowsHtml(data, cols, limit){
   var shown = (limit && data.rows.length > limit) ? data.rows.slice(0, limit) : data.rows;
   var html = shown.map(function(r){
     var hl = r.rank === 1 ? ' style="background:var(--accent-weak)"' : '';
-    var rankTxt = r.rank ? (r.rank === 1 ? (cols > 6 ? '1★' : '<span class="badge acc">1등</span>') : String(r.rank)) : '—';
+    var rankTxt = r.rank ? (r.rank === 1 ? (cols > 7 ? '1★' : '<span class="badge acc">1등</span>') : String(r.rank)) : '—';
+    var supTxt = supplyLabel(r.supply);
     var cells = '<td class="mono">' + rankTxt + '</td>' +
       '<td>' + escHtml(r.name) + '<span class="sm">' + r.code + '</span></td>' +
       '<td class="mono">' + fmt(r.price) + '</td>' +
       '<td class="' + (!r.affordable ? 'muted' : (r.trendOk ? 'up' : 'down')) + '">' + (!r.affordable ? '—' : (r.trendOk ? '통과' : '막힘')) + '</td>' +
       '<td class="mono' + (r.ratio != null && r.ratio >= S.volRatio ? '' : ' muted') + '">' +
         (r.ratio != null ? r.ratio.toFixed(2) + '배' : '—') + '</td>' +
-      '<td class="mono">' + (r.score != null ? Math.round(r.score) + '점' : '—') + '</td>';
-    if (cols > 6) cells += '<td>' + scanVerdict(r) + '</td>';
+      '<td class="mono">' + (r.score != null ? Math.round(r.score) + '점' + (r.bonus ? '+' + Math.round(r.bonus) : '') : '—') + '</td>' +
+      '<td class="' + (r.supply && r.supply.verdict === 'inflow' ? 'up' : (r.supply && r.supply.verdict === 'outflow' ? 'down' : 'muted')) + '">' + escHtml(supTxt) + '</td>';
+    if (cols > 7) cells += '<td>' + scanVerdict(r) + '</td>';
     return '<tr' + hl + '>' + cells + '</tr>';
   }).join('');
   if (shown.length < data.rows.length){
@@ -1737,6 +2023,7 @@ function scanRowsHtml(data, cols, limit){
       '상위 <b>' + shown.length + '</b>개만 표시 — <b>전체 ' + t.total + '종목 요약</b>: ' +
       '<b class="ok">통과 ' + t.pass + '</b> · 한도 초과 ' + t.over + ' · 추세 탈락 ' + t.trend +
       ' · 거래량 탈락 ' + t.volume + ' · 팩터 탈락 ' + t.factor +
+      ' · 공시 차단 ' + t.news + ' · 공매도 ' + t.shortage +
       ' <span class="sm">(탈락 사유는 겹칠 수 있음)</span></td></tr>';
   }
   return html;
@@ -1751,8 +2038,8 @@ function setInputIfIdle(id, val){
 function renderScan(){
   var data = scanData();
   var on = S.scanner;
-  var rows = scanRowsHtml(data, 7, 12);        // 전략 설계 화면: 상위 12개 + 전체 요약
-  var rowsMini = scanRowsHtml(data, 6, 10);    // 대시보드: 상위 10개 + 전체 요약
+  var rows = scanRowsHtml(data, 8, 12);        // 전략 설계 화면: 상위 12개 + 전체 요약
+  var rowsMini = scanRowsHtml(data, 7, 10);    // 대시보드: 상위 10개 + 전체 요약
 
   $('f-scanner').checked = on;
   $('d-scanner').checked = on;
@@ -1775,8 +2062,8 @@ function renderScan(){
   $('dScanMeta').textContent = on
     ? (data.winner ? '1등 ' + data.winner.name + ' · ' + Math.round(data.winner.score) + '점' : '통과 없음')
     : '꺼짐 · 고정 종목';
-  $('scanBody').innerHTML = on ? rows : '<tr><td colspan="7" class="muted">스캐너가 꺼져 있습니다 — 켜면 관심종목 순위표가 나옵니다.</td></tr>';
-  $('dScanBody').innerHTML = on ? rowsMini : '<tr><td colspan="6" class="muted">스캐너가 꺼져 있습니다.</td></tr>';
+  $('scanBody').innerHTML = on ? rows : '<tr><td colspan="8" class="muted">스캐너가 꺼져 있습니다 — 켜면 관심종목 순위표가 나옵니다.</td></tr>';
+  $('dScanBody').innerHTML = on ? rowsMini : '<tr><td colspan="7" class="muted">스캐너가 꺼져 있습니다.</td></tr>';
 
   var w = data.winner;
   var note = '';
@@ -1789,10 +2076,74 @@ function renderScan(){
   } else {
     var qty = Math.floor(S.maxOrder / w.price);
     note = '<div class="note ok"><span class="ic">✓</span><div><b>1등 ' + escHtml(w.name) + ' (' + w.code + ') ' + fmt(w.price) + '원 · 팩터 ' +
-      Math.round(w.score) + '점</b> — 1회 한도로 <b>' + qty + '주</b>까지 살 수 있습니다. 보유가 생기면 스캔을 멈추고 그 종목만 관리합니다.</div></div>';
+      Math.round(w.score) + '점' + (w.bonus ? ' + 수급 ' + w.bonus.toFixed(1) + '점' : '') + '</b> — 1회 한도로 <b>' + qty + '주</b>까지 살 수 있습니다. 보유가 생기면 스캔을 멈추고 그 종목만 관리합니다.</div></div>';
   }
   $('scanWinner').innerHTML = note;
   $('dScanWinner').innerHTML = note;
+  renderGuards();
+}
+
+/* 안전장치 — 카드 G(전략 설계) · 대시보드 요약 · 사이드바를 한 번에 그린다 */
+function renderGuards(){
+  var econ = econState();
+  var blocks = codesOf(S.blockList).length;
+  var shorts = codesOf(S.shortsList).length;
+
+  $('f-supply').checked = S.supplyFilter;
+  $('f-shorts').checked = S.shortsAvoid;
+  $('f-dart').checked = S.dartFilter;
+  $('f-econ').checked = S.econFilter;
+  $('f-supplybonus').value = S.supplyBonus;
+  $('f-shortsmax').value = S.shortsMax;
+  $('f-econpct').value = S.econPct;
+  fillRange($('f-supplybonus')); fillRange($('f-shortsmax')); fillRange($('f-econpct'));
+  $('supplyBonusVal').textContent = '+' + S.supplyBonus + '점';
+  if ($('supplyBonusLabel')) $('supplyBonusLabel').textContent = '+' + S.supplyBonus;
+  $('shortsMaxVal').textContent = S.shortsMax + '%';
+  if ($('shortsMaxLabel')) $('shortsMaxLabel').textContent = String(S.shortsMax);
+  $('econPctVal').textContent = S.econPct + '%';
+  $('shortsCount').textContent = shorts + '개';
+  $('blockCount').textContent = blocks + '개';
+  $('supplyWrap').className = 'field' + (S.supplyFilter ? '' : ' dim');
+  $('shortsWrap').className = 'field' + (S.shortsAvoid ? '' : ' dim');
+  $('dartWrap').className = 'field' + (S.dartFilter ? '' : ' dim');
+  $('econWrap').className = 'field' + (S.econFilter ? '' : ' dim');
+  press($('f-econaction'), S.econAction);
+  setInputIfIdle('f-shortslist', S.shortsList);
+  setInputIfIdle('f-blocklist', S.blockList);
+
+  var econShort = !S.econFilter ? '꺼짐'
+    : (econ.caution ? (econ.high ? (econ.action === 'hold' ? '진입 보류' : econ.action === 'reduce' ? '비중 ' + Math.round(econ.factor * 100) + '%' : '경고') : '경고') : '평온');
+  var rows = [
+    ['① 수급 (외국인·기관)', S.supplyFilter ? '켜짐 · 최대 +' + S.supplyBonus + '점' : '꺼짐', S.supplyFilter],
+    ['① 공매도 회피', S.shortsAvoid ? '켜짐 · 기준 ' + S.shortsMax + '% · 지정 ' + shorts + '종목' : '꺼짐', S.shortsAvoid],
+    ['② DART 악재 공시', S.dartFilter ? '켜짐 · 차단 ' + blocks + '종목(수동)' : '꺼짐', S.dartFilter],
+    ['③ 경제캘린더', S.econFilter ? econShort + ' — ' + econ.reason : '꺼짐', S.econFilter && !econ.caution]
+  ];
+  $('guardStatus').innerHTML = rows.map(function(r){
+    return '<div class="row just" style="font-size:11.5px;padding:4px 0;border-top:1px solid var(--line2)">' +
+      '<span class="muted">' + r[0] + '</span>' +
+      '<b class="mono" style="text-align:right;font-size:11px;' + (r[2] ? 'color:var(--ok)' : 'color:var(--warn)') + '">' + r[1] + '</b></div>';
+  }).join('');
+
+  if ($('dGuard')){
+    var items = [
+      { ok: S.supplyFilter, t: '① 수급 가산점', d: S.supplyFilter ? ('외국인·기관 5일 순매수 → 팩터 점수 최대 +' + S.supplyBonus + '점 · 거래정지 종목 제외') : '꺼짐 — 수급을 순위에 넣지 않습니다' },
+      { ok: S.shortsAvoid, t: '① 공매도 경고 회피', d: S.shortsAvoid ? ('기준 ' + S.shortsMax + '% 이상 제외 · 직접 지정 ' + shorts + '종목') : '꺼짐' },
+      { ok: S.dartFilter, t: '② DART 악재 공시', d: S.dartFilter ? ('유상증자·CB·BW·불성실공시·관리종목·거래정지 → 진입 제외 · 차단 ' + blocks + '종목') : '꺼짐' },
+      { ok: S.econFilter && !econ.caution, t: '③ 경제캘린더', d: S.econFilter ? econ.reason : '꺼짐' }
+    ];
+    $('dGuard').innerHTML = items.map(function(x){
+      return '<div class="checkitem"><span class="ic ' + (x.ok ? 'ok' : 'warn') + '">' + (x.ok ? '✓' : '!') + '</span><div><div class="t">' + x.t + '</div><div class="d">' + escHtml(x.d) + '</div></div></div>';
+    }).join('') + (econ.upcoming.length
+      ? '<div class="row just" style="font-size:11px;color:var(--sub);padding-top:6px;border-top:1px solid var(--line2)"><span>다음 일정</span><span>' +
+        econ.upcoming.slice(0, 3).map(function(e){ return e[0].slice(5) + ' ' + e[1]; }).join(' · ') + '</span></div>'
+      : '');
+  }
+  if ($('railGuard')){
+    $('railGuard').textContent = econ.caution ? '주의 · ' + econShort : '평온';
+    $('railGuard').className = econ.caution ? 'warn' : 'ok';
+  }
 }
 
 /* ════════════════════════════════════════════════
@@ -2008,7 +2359,12 @@ function renderDash(){
       '<div class="row just" style="margin-top:4px"><span class="muted">총 투입</span><b class="mono">' + won(plan.invested) + '</b></div>' +
       '<div class="row just" style="margin-top:6px"><span class="muted">진입 조건</span><b class="mono" style="font-size:11px;text-align:right">' +
         (S.trendFilter ? '20&gt;60일선 ' : '') + (S.volFilter ? '거래량×' + S.volRatio.toFixed(1) + ' ' : '') +
-        (S.qlibFactor ? '팩터' + S.qlibMin + '점' : '') + ((S.trendFilter||S.volFilter||S.qlibFactor) ? '' : '없음(전부 꺼짐)') + '</b></div>';
+        (S.qlibFactor ? '팩터' + S.qlibMin + '점' : '') +
+        ((S.trendFilter||S.volFilter||S.qlibFactor) ? '' : '없음(전부 꺼짐)') + '</b></div>' +
+      '<div class="row just" style="margin-top:4px"><span class="muted">안전장치</span><b class="mono" style="font-size:11px;text-align:right">' +
+        (S.supplyFilter ? '수급+' + S.supplyBonus + ' ' : '') + (S.shortsAvoid ? '공매도 ' : '') +
+        (S.dartFilter ? '공시 ' : '') + (S.econFilter ? '일정(' + (econState().caution ? '주의' : '평온') + ')' : '') +
+        ((S.supplyFilter||S.shortsAvoid||S.dartFilter||S.econFilter) ? '' : '없음(전부 꺼짐)') + '</b></div>';
   }
 
   renderScan();
@@ -2177,6 +2533,10 @@ function diagnostics(){
   if (!S.trendFilter && !S.volFilter && !S.qlibFactor) out.push('진입 필터가 모두 꺼져 있습니다. 하락 추세·한산한 장에서도 그대로 삽니다.');
   if (S.volFilter && S.volRatio < 1) out.push('거래량 배수가 1.0 미만입니다. 평균보다 적은 거래량도 통과합니다.');
   if (S.scanner && !parseWatchItems(S.watchlist).length) out.push('다종목 스캐너가 켜져 있는데 관심종목이 비어 있습니다. 고정 종목 하나만 보게 됩니다.');
+  if (S.supplyFilter && S.supplyBonus <= 0) out.push('수급 필터가 켜져 있는데 가산점이 0점입니다. 외국인·기관 순매매를 순위에 반영하지 않습니다.');
+  if (S.shortsAvoid && !codesOf(S.shortsList).length) out.push('공매도 회피가 켜져 있지만 지정 종목이 없습니다. 엔진은 기준 비중 자료(SHORTS_DATA_FILE)가 없으면 막지 않고 판단 보류로 둡니다.');
+  if (S.dartFilter && !codesOf(S.blockList).length) out.push('DART 공시 필터가 켜져 있지만 차단 종목이 없습니다. 엔진은 DART_API_KEY 가 없으면 공시를 보지 않습니다.');
+  if (!S.supplyFilter && !S.dartFilter && !S.econFilter) out.push('안전장치(수급·공시·경제캘린더)가 모두 꺼져 있습니다. 수급 이탈·악재 공시·지표 발표일도 그대로 삽니다.');
   return out;
 }
 
@@ -2419,6 +2779,36 @@ function envText(){
     '',
     '# 일봉 재조회 간격(초)',
     'FILTER_CACHE_SECONDS=300',
+    '',
+    '# ── 안전장치 ① 수급 · 공매도 · 거래상태 ──',
+    '# 외국인·기관 순매수 종목에 팩터 점수 가산점(최대 +' + S.supplyBonus + '점), 거래정지 종목 제외',
+    'SUPPLY_FILTER_ENABLED=' + (S.supplyFilter ? 'true' : 'false'),
+    'SUPPLY_BONUS_POINTS=' + S.supplyBonus,
+    'SUPPLY_LOOKBACK_DAYS=5',
+    'SUPPLY_CACHE_SECONDS=900',
+    'SUPPLY_CHECK_TRADING_STATUS=true',
+    '# 공매도: 무료 공개 API가 없어 직접 지정(SHORTS_AVOID)과 파일(SHORTS_DATA_FILE)로 받습니다',
+    'SHORTS_AVOID_ENABLED=' + (S.shortsAvoid ? 'true' : 'false'),
+    'SHORTS_MAX_RATIO=' + S.shortsMax,
+    'SHORTS_AVOID=' + (S.shortsList || '').replace(/\s+/g, ''),
+    '# SHORTS_DATA_FILE=shorts.json',
+    '',
+    '# ── 안전장치 ② DART 악재 공시 회피 ──',
+    '# 키가 없으면 DISCLOSURE_BLOCK 목록만 적용합니다(무료 키: opendart.fss.or.kr)',
+    'DART_FILTER_ENABLED=' + (S.dartFilter ? 'true' : 'false'),
+    'DART_API_KEY=',
+    'DART_LOOKBACK_DAYS=7',
+    'DART_CACHE_SECONDS=1800',
+    'DISCLOSURE_BLOCK=' + (S.blockList || '').replace(/\s+/g, ''),
+    '',
+    '# ── 안전장치 ③ 경제캘린더 변동성 주의 ──',
+    '# warn(경고만) | reduce(비중 축소) | hold(신규 진입 보류)',
+    'ECON_FILTER_ENABLED=' + (S.econFilter ? 'true' : 'false'),
+    'ECON_CAUTION_ACTION=' + S.econAction,
+    'ECON_REDUCE_PCT=' + S.econPct,
+    'ECON_PREV_DAY=' + (S.econPrev ? 'true' : 'false'),
+    '# ECON_EVENTS=2026-12-16:FOMC:high',
+    'GUARD_TIMEOUT_SECONDS=4.0',
     '',
     '# ── 다종목 스캐너 (관심종목 → 팩터 1등 종목으로 진입) ──',
     'SCANNER_ENABLED=' + (S.scanner ? 'true' : 'false'),
@@ -2675,6 +3065,42 @@ function bind(){
       renderDash(); renderStrategy(); renderShadow(); renderEnv();
       toast(S.scanner ? '다종목 스캐너를 켰습니다 — 팩터 1등으로 진입' : '다종목 스캐너를 껐습니다 — 고정 종목만');
     });
+  });
+
+  // 안전장치 — 수급 · 공매도 · 공시 · 경제캘린더
+  [['f-supply', 'supplyFilter', '수급 가산점'], ['f-shorts', 'shortsAvoid', '공매도 회피'],
+   ['f-dart', 'dartFilter', 'DART 공시 회피'], ['f-econ', 'econFilter', '경제캘린더']].forEach(function(p){
+    $(p[0]).addEventListener('change', function(){
+      S[p[1]] = this.checked; save();
+      renderDash(); renderStrategy(); renderEnv();
+      toast(p[2] + (this.checked ? ' 켬' : ' 껐습니다'));
+    });
+  });
+  $('f-supplybonus').addEventListener('input', function(){
+    S.supplyBonus = parseInt(this.value, 10) || 0; fillRange(this); save();
+    renderDash(); renderStrategy(); renderEnv();
+  });
+  $('f-shortsmax').addEventListener('input', function(){
+    S.shortsMax = parseInt(this.value, 10) || 0; fillRange(this); save();
+    renderDash(); renderStrategy(); renderEnv();
+  });
+  $('f-econpct').addEventListener('input', function(){
+    S.econPct = parseInt(this.value, 10) || 50; fillRange(this); save();
+    renderDash(); renderStrategy(); renderEnv();
+  });
+  $('f-econaction').addEventListener('click', function(e){
+    var b = e.target.closest('button'); if (!b) return;
+    S.econAction = b.dataset.v; save();
+    renderDash(); renderStrategy(); renderEnv();
+    toast(S.econAction === 'hold' ? '지표 발표일에는 신규 진입을 보류합니다' : S.econAction === 'reduce' ? '지표 발표일에는 1회 매수를 ' + S.econPct + '%로 줄입니다' : '지표 발표일에도 진입하되 경고만 남깁니다');
+  });
+  $('f-shortslist').addEventListener('input', function(){
+    S.shortsList = this.value.slice(0, 600); save();
+    renderDash(); renderStrategy(); renderEnv();
+  });
+  $('f-blocklist').addEventListener('input', function(){
+    S.blockList = this.value.slice(0, 600); save();
+    renderDash(); renderStrategy(); renderEnv();
   });
   ['f-watch', 'd-watch'].forEach(function(id){
     $(id).addEventListener('input', function(){

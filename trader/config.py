@@ -141,6 +141,33 @@ class Settings:
     qlib_min_score: float = 55.0         # 이 점수 미만이면 진입 금지 (0~100)
     filter_cache_seconds: float = 300.0  # 일봉 재조회 간격(초)
 
+    # ── 안전장치 ① 수급 (외국인·기관) · 공매도 · 거래상태 ──
+    supply_filter_enabled: bool = True       # 수급 가산점을 순위에 반영
+    supply_bonus_points: float = 8.0         # 외국인+기관 순매수일 때 더할 최대 점수
+    supply_lookback_days: int = 5            # 며칠치 순매매를 합산할까
+    supply_cache_seconds: float = 900.0      # 수급 재조회 간격(초)
+    supply_check_trading_status: bool = True # 거래정지·투자경고 종목 제외
+    shorts_avoid_enabled: bool = True        # 공매도 경고 종목 회피
+    shorts_avoid: str = ""                   # '001440:사유,005930' 직접 지정
+    shorts_max_ratio: float = 10.0           # 공매도 비중(%) 이 이상이면 경고
+    shorts_data_file: str = ""               # KRX에서 내려받은 JSON/CSV
+    shorts_data_url: str = ""                # 같은 형식의 JSON URL(선택)
+
+    # ── 안전장치 ② DART 악재 공시 회피 ─────────────────
+    dart_filter_enabled: bool = True
+    dart_api_key: str = ""                   # OpenDART 키가 있으면 자동 조회
+    dart_lookback_days: int = 7              # 최근 며칠 공시를 볼까
+    dart_cache_seconds: float = 1800.0       # 공시 재조회 간격(초)
+    disclosure_block: str = ""               # '005930:사유' 수동 차단 목록
+
+    # ── 안전장치 ③ 경제캘린더 변동성 주의 ──────────────
+    econ_filter_enabled: bool = True
+    econ_caution_action: str = "warn"        # warn | reduce | hold
+    econ_reduce_pct: float = 50.0            # reduce 일 때 1회 매수 비중(%)
+    econ_prev_day: bool = True               # 주요 지표 전날도 경고
+    econ_events: str = ""                    # 추가 일정 'YYYY-MM-DD:이름:high'
+    guard_timeout_seconds: float = 4.0       # 외부 조회 타임아웃(초)
+
     # ── 다종목 스캐너 (Watchlist Scanner) ──────────────
     # 켜면 보유가 없을 때 관심종목을 훑어 '필터를 통과한 종목 중 팩터 1등'으로 진입한다.
     # 끄면 예전처럼 TOSS_SYMBOL 한 종목만 본다.
@@ -226,6 +253,25 @@ class Settings:
                 )
         if self.scan_request_interval < 0.1:
             w.append("스캔 종목 간격이 0.1초 미만입니다. 토스 rate limit(429)에 걸릴 수 있습니다.")
+        if self.supply_filter_enabled and self.supply_bonus_points <= 0:
+            w.append("수급 필터가 켜져 있는데 가산점이 0점입니다. 외국인·기관 순매수를 순위에 반영하지 않습니다.")
+        if self.supply_filter_enabled and self.supply_lookback_days < 1:
+            w.append("수급 합산 기간이 1일 미만입니다. 5일 정도를 권합니다.")
+        if self.shorts_avoid_enabled and self.shorts_max_ratio <= 0:
+            w.append("공매도 기준 비중이 0 이하입니다. 10% 정도를 권합니다.")
+        if self.shorts_avoid_enabled and not (self.shorts_avoid or self.shorts_data_file or self.shorts_data_url):
+            w.append("공매도 회피가 켜져 있지만 자료가 없습니다(SHORTS_AVOID·SHORTS_DATA_FILE·SHORTS_DATA_URL). "
+                     "자료가 없으면 막지 않고 '판단 보류'로 둡니다.")
+        if self.dart_filter_enabled and not self.dart_api_key and not self.disclosure_block:
+            w.append("DART 필터가 켜져 있지만 DART_API_KEY 도 수동 차단 목록도 없습니다. "
+                     "공시는 판단하지 않고 진입을 허용합니다(판단 보류).")
+        if self.econ_filter_enabled and self.econ_caution_action not in ("warn", "reduce", "hold"):
+            w.append("경제캘린더 대응(ECON_CAUTION_ACTION)은 warn·reduce·hold 중 하나여야 합니다. warn 으로 맞춥니다.")
+            self.econ_caution_action = "warn"
+        if self.econ_filter_enabled and self.econ_caution_action == "reduce" and not (5 <= self.econ_reduce_pct <= 100):
+            w.append("경제캘린더 축소 비중이 5~100% 밖입니다. 50% 를 권합니다.")
+        if self.guard_timeout_seconds <= 0:
+            w.append("외부 조회 타임아웃이 0 이하입니다. 4초 정도를 권합니다(0 이면 조회가 멈추지 않습니다).")
         if self.live_orders:
             w.append("실거래 모드입니다. 실제 계좌에서 주문이 나갑니다.")
         self.warnings = w
@@ -254,9 +300,44 @@ class Settings:
             ("qlib 팩터 점수", f"{str(self.qlib_factor_enabled).lower()} "
                           f"({self.qlib_min_score:.0f}점 이상 · 모멘텀40·효율30·레인지30)"),
             ("다종목 스캐너", self.scanner_summary()),
+            ("수급 필터(①)", self.supply_summary()),
+            ("공매도 회피(①)", f"{str(self.shorts_avoid_enabled).lower()} ({self.shorts_max_ratio:.0f}% 이상)"),
+            ("DART 공시(②)", self.dart_summary()),
+            ("경제캘린더(③)", self.econ_summary()),
             ("트레일링 스탑", f"{str(self.trailing).lower()} ({self.trailing_pct:.1f}%)"),
             ("본전 보호", f"{str(self.breakeven).lower()} (+{self.breakeven_trigger_pct:.1f}% → +{self.breakeven_buffer_pct:.1f}%)"),
         ]
+
+    # ── 파생 값 (안전장치) ───────────────────────────
+    def supply_summary(self) -> str:
+        """화면·로그 한 줄 — 수급 필터 상태."""
+        if not self.supply_filter_enabled:
+            return "꺼짐"
+        return (f"켜짐 · 외국인·기관 {self.supply_lookback_days}일 순매수에 최대 "
+                f"+{self.supply_bonus_points:.0f}점 · 거래정지 확인 "
+                f"{str(self.supply_check_trading_status).lower()}")
+
+    def dart_summary(self) -> str:
+        """화면·로그 한 줄 — 공시 필터 상태(키는 마스킹)."""
+        if not self.dart_filter_enabled:
+            return "꺼짐"
+        head = f"켜짐 · 최근 {self.dart_lookback_days}일"
+        if self.dart_api_key:
+            head += f" · OpenDART {mask(self.dart_api_key, 3)}"
+        else:
+            head += " · 키 없음(수동 목록만)"
+        if self.disclosure_block:
+            n = len([t for t in self.disclosure_block.replace("\n", ",").split(",") if t.strip()])
+            head += f" · 수동 차단 {n}건"
+        return head
+
+    def econ_summary(self) -> str:
+        """화면·로그 한 줄 — 경제캘린더 필터 상태."""
+        if not self.econ_filter_enabled:
+            return "꺼짐"
+        action = {"warn": "경고만", "reduce": f"비중 {self.econ_reduce_pct:.0f}%로 축소", "hold": "신규 진입 보류"}.get(
+            self.econ_caution_action, "경고만")
+        return f"켜짐 · FOMC·미 CPI·고용·금통위 · {action}" + (" · 전날도 경고" if self.econ_prev_day else "")
 
     # ── 파생 값 (스캐너) ─────────────────────────────
     def scanner_summary(self) -> str:
@@ -322,6 +403,27 @@ class Settings:
             qlib_factor_enabled=_bool(get("QLIB_FACTOR_ENABLED"), True),
             qlib_min_score=min(100.0, max(0.0, _float(get("QLIB_MIN_SCORE"), 55.0))),
             filter_cache_seconds=max(0.0, _float(get("FILTER_CACHE_SECONDS"), 300.0)),
+            supply_filter_enabled=_bool(get("SUPPLY_FILTER_ENABLED"), True),
+            supply_bonus_points=max(0.0, _float(get("SUPPLY_BONUS_POINTS"), 8.0)),
+            supply_lookback_days=max(1, _int(get("SUPPLY_LOOKBACK_DAYS"), 5)),
+            supply_cache_seconds=max(0.0, _float(get("SUPPLY_CACHE_SECONDS"), 900.0)),
+            supply_check_trading_status=_bool(get("SUPPLY_CHECK_TRADING_STATUS"), True),
+            shorts_avoid_enabled=_bool(get("SHORTS_AVOID_ENABLED"), True),
+            shorts_avoid=(get("SHORTS_AVOID") or "").strip(),
+            shorts_max_ratio=max(0.0, _float(get("SHORTS_MAX_RATIO"), 10.0)),
+            shorts_data_file=(get("SHORTS_DATA_FILE") or "").strip(),
+            shorts_data_url=(get("SHORTS_DATA_URL") or "").strip(),
+            dart_filter_enabled=_bool(get("DART_FILTER_ENABLED"), True),
+            dart_api_key=(get("DART_API_KEY") or "").strip(),
+            dart_lookback_days=max(1, _int(get("DART_LOOKBACK_DAYS"), 7)),
+            dart_cache_seconds=max(0.0, _float(get("DART_CACHE_SECONDS"), 1800.0)),
+            disclosure_block=(get("DISCLOSURE_BLOCK") or "").strip(),
+            econ_filter_enabled=_bool(get("ECON_FILTER_ENABLED"), True),
+            econ_caution_action=(get("ECON_CAUTION_ACTION") or "warn").strip().lower(),
+            econ_reduce_pct=min(100.0, max(5.0, _float(get("ECON_REDUCE_PCT"), 50.0))),
+            econ_prev_day=_bool(get("ECON_PREV_DAY"), True),
+            econ_events=(get("ECON_EVENTS") or "").strip(),
+            guard_timeout_seconds=max(0.5, _float(get("GUARD_TIMEOUT_SECONDS"), 4.0)),
             scanner_enabled=_bool(get("SCANNER_ENABLED"), True),
             watchlist=_watchlist(get("WATCHLIST")),
             scan_interval_seconds=max(0.0, _float(get("SCAN_INTERVAL_SECONDS"), 180.0)),

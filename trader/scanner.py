@@ -13,6 +13,9 @@
   ④ qlib 팩터 점수 0~100 — 모멘텀 40 · 효율 30 · 레인지 30. `filters.factor_score`.
   ②③④ 를 모두 통과한 종목만 후보가 되고, 그중 ④ 점수가 가장 높은 종목이 1등(winner)이다.
   (②③④ 의 판정 로직은 `filters.py` 한 곳에만 있다 — 스캐너는 그것을 종목마다 부르는 역할만 한다.)
+  ⑤ 안전장치(`guards.py`) — DART 악재 공시·거래정지·공매도 경고면 제외하고, 외국인·기관 순매수면
+     팩터 점수에 **가산점**을 더해 순위를 정한다(`SUPPLY_BONUS_POINTS`, 기본 최대 +8점).
+     조회 실패는 제외가 아니라 '판단 보류'다 — API 한 번 끊겼다고 후보를 버리지 않는다.
 
 지키는 선
 - **보유 중이면 스캔하지 않는다.** 포지션이 있으면 그 종목의 익절·손절·트레일링·장마감 청산이 우선이다.
@@ -34,8 +37,14 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
     from .filters import FilterDecision, evaluate, factor_score, now_kst
+    from .guards import SymbolGuard
+    from .supply import ShortsWatch
+    from .disclosure import DartDisclosure, parse_block_list
 except ImportError:  # pragma: no cover - 단독 실행 경로
     from filters import FilterDecision, evaluate, factor_score, now_kst
+    from guards import SymbolGuard
+    from supply import ShortsWatch
+    from disclosure import DartDisclosure, parse_block_list
 
 log = logging.getLogger("dog.scanner")
 
@@ -287,6 +296,9 @@ class Candidate:
     ma_mid: Optional[float] = None
     parts: Dict[str, float] = field(default_factory=dict)
     decision: Optional[FilterDecision] = None
+    bonus: float = 0.0                 # 수급 가산점 (팩터 점수에 더한다)
+    supply_label: str = "—"            # '순매수 +6.0' 같은 표시
+    guard: Optional[SymbolGuard] = None
     error: str = ""
 
     @property
@@ -298,14 +310,20 @@ class Candidate:
         return float(self.factor_score) if self.factor_score is not None else -1.0
 
     @property
+    def total_score(self) -> float:
+        """순위를 정하는 점수 — 팩터 점수 + 수급 가산점."""
+        base = float(self.factor_score) if self.factor_score is not None else 0.0
+        return base + float(self.bonus or 0.0)
+
+    @property
     def trend_label(self) -> str:
         if not self.affordable:
             return "—"
         return "통과" if self.trend_ok else "막힘"
 
     def sort_key(self) -> Tuple[float, float, str]:
-        """1등 판정 — 팩터 점수 ↓, 동점이면 거래량 배수 ↓, 그다음 코드(결정적 순서)."""
-        return (-self.score, -(self.volume_ratio or 0.0), self.symbol)
+        """1등 판정 — (팩터+수급) ↓, 동점이면 거래량 배수 ↓, 그다음 코드(결정적 순서)."""
+        return (-self.total_score, -(self.volume_ratio or 0.0), self.symbol)
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -320,10 +338,15 @@ class Candidate:
             "volume_ok": self.volume_ok,
             "factor_ok": self.factor_ok,
             "factor_score": self.factor_score,
+            "bonus": round(float(self.bonus or 0.0), 1),
+            "total_score": round(self.total_score, 1),
             "volume_ratio": self.volume_ratio,
             "ma_short": self.ma_short,
             "ma_mid": self.ma_mid,
             "parts": dict(self.parts),
+            "supply": self.guard.supply.as_dict() if (self.guard and self.guard.supply) else None,
+            "disclosure": (self.guard.disclosure.reason if (self.guard and self.guard.disclosure) else ""),
+            "shorts": (self.guard.shorts.reason if (self.guard and self.guard.shorts) else ""),
             "error": self.error,
         }
 
@@ -384,6 +407,8 @@ class Scanner:
         ma_long: int = 150,
         cache_seconds: float = 300.0,
         request_interval: float = 0.15,
+        guards: Any = None,
+        bonus_max: float = 8.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = now_kst,
@@ -403,6 +428,8 @@ class Scanner:
         self.ma_long = int(ma_long)
         self.cache_seconds = max(0.0, float(cache_seconds))
         self.request_interval = max(0.0, float(request_interval))
+        self.guards = guards          # GuardSet — 없으면 ⑤ 단계를 건너뛴다(기존 동작 그대로)
+        self.bonus_max = float(bonus_max)
         self._sleep = sleep
         self._clock = clock
         self._now = now
@@ -494,6 +521,24 @@ class Scanner:
         cand.ok = bool(decision.ok)
         cand.code = decision.code
         cand.reason = decision.reason
+
+        # ⑤ 안전장치 — DART 악재 공시·거래정지·공매도 경고로 제외, 외국인·기관 순매수면 가산점
+        if self.guards is not None:
+            try:
+                g = self.guards.check_symbol(item.code, item.name, force=force)
+                cand.guard = g
+                cand.bonus = max(0.0, min(self.bonus_max, float(g.bonus or 0.0)))
+                cand.supply_label = g.supply_label
+                if not g.ok:
+                    cand.ok = False
+                    cand.code = g.code_name
+                    cand.reason = g.reason
+                    return cand
+                if g.reason and cand.ok:
+                    cand.reason = (cand.reason + " · " + g.reason) if cand.reason else g.reason
+            except Exception as e:  # noqa: BLE001 - 안전장치 오류로 스캔을 세우지 않는다
+                log.warning("안전장치 확인 실패 %s: %s", item.code, e)
+                cand.guard = None
         return cand
 
     def scan(
@@ -534,6 +579,15 @@ class Scanner:
         res.elapsed = max(0.0, self._clock() - started)
         self.last = res
         return res
+
+    def guard_state(self) -> Dict[str, Any]:
+        """status.json 에 실을 안전장치 상태."""
+        if self.guards is None:
+            return {"enabled": False}
+        try:
+            return {"enabled": True, **(self.guards.as_dict() or {})}
+        except Exception as e:  # noqa: BLE001
+            return {"enabled": True, "error": str(e)}
 
 
 # ── 데모 시세 (오프라인) ──────────────────────────────
@@ -604,12 +658,19 @@ class DemoMarket:
 
 # ── 엔진·CLI 에 붙이는 공장 함수 ──────────────────────
 def build_scanner(settings, broker: Any = None, *, demo: bool = False,
-                  sleep: Callable[[float], None] = time.sleep) -> Optional[Scanner]:
+                  sleep: Callable[[float], None] = time.sleep,
+                  guards: Any = None) -> Optional[Scanner]:
     """Settings(+브로커)로 스캐너를 만든다. 관심종목이 없으면 None.
 
     · 토스 브로커(TossBroker) → 실시세: `client.price` / `client.candles`
     · demo 이거나 브로커가 없을 때 → DemoMarket(결정적 가상 시세)
+    · 안전장치(수급·공시·경제캘린더)는 `guards.build_guards` 가 settings 로 만든다.
     """
+    try:
+        from .guards import build_guards
+    except ImportError:  # pragma: no cover - 단독 실행 경로
+        from guards import build_guards
+
     items = list(getattr(settings, "watchlist", None) or [])
     if not items:
         return None
@@ -626,6 +687,9 @@ def build_scanner(settings, broker: Any = None, *, demo: bool = False,
         ma_long=int(getattr(settings, "trend_ma_long", 150)),
         cache_seconds=float(getattr(settings, "filter_cache_seconds", 300.0)),
         request_interval=float(getattr(settings, "scan_request_interval", 0.15)),
+        guards=guards if guards is not None else build_guards(settings, demo=demo),
+        bonus_max=float(getattr(settings, "supply_bonus_points", 8.0) or 0.0)
+        if bool(getattr(settings, "supply_filter_enabled", True)) else 0.0,
         sleep=sleep,
     )
 
