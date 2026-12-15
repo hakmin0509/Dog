@@ -636,7 +636,7 @@
               <div class="field" id="supplyWrap">
                 <div class="lab">최대 가산점 <span class="v" id="supplyBonusVal">+8점</span></div>
                 <input type="range" id="f-supplybonus" min="0" max="15" step="1" aria-label="수급 가산점">
-                <p class="note">엔진은 네이버 금융 공개 시세로 외국인·기관 순매매량을 읽습니다(키 불필요). 조회가 실패하면 막지 않고 <b>판단 보류</b>로 둡니다.</p>
+                <p class="hint">엔진은 네이버 금융 공개 시세로 외국인·기관 순매매량을 읽습니다(키 불필요). 조회가 실패하면 막지 않고 <b>판단 보류</b>로 둡니다.</p>
               </div>
 
               <div class="switchrow">
@@ -657,7 +657,7 @@
               <div class="field" id="dartWrap">
                 <label for="f-blocklist">수동 차단 종목 <span class="v" id="blockCount">0개</span></label>
                 <div class="inp sm"><input id="f-blocklist" type="text" autocomplete="off" spellcheck="false" placeholder="000660:횡령, 005930" aria-label="공시 차단 종목"></div>
-                <p class="note">PC 엔진은 <span class="mono">DART_API_KEY</span> 가 있으면 최근 <b>7일</b> 공시를 자동으로 봅니다(무료 키: opendart.fss.or.kr). 키가 없으면 이 목록만 적용합니다 — 웹 화면은 공시를 조회하지 않습니다.</p>
+                <p class="hint">PC 엔진은 <span class="mono">DART_API_KEY</span> 가 있으면 최근 <b>7일</b> 공시를 자동으로 봅니다(무료 키: opendart.fss.or.kr). 키가 없으면 이 목록만 적용합니다 — 웹 화면은 공시를 조회하지 않습니다.</p>
               </div>
 
               <div class="switchrow">
@@ -673,7 +673,7 @@
                 </div>
                 <div class="lab" style="margin-top:8px">축소 비중 <span class="v" id="econPctVal">50%</span></div>
                 <input type="range" id="f-econpct" min="10" max="100" step="10" aria-label="축소 비중">
-                <p class="note">날짜는 <b>한국 거래일</b> 기준입니다. 미국 발표(FOMC·CPI·고용)는 발표 다음 한국장, 금통위는 결정 당일입니다. 내장 일정 <b>2026-11 ~ 2027-12</b> — <span class="mono">ECON_EVENTS</span> 로 덧붙입니다.</p>
+                <p class="hint">날짜는 <b>한국 거래일</b> 기준입니다. 미국 발표(FOMC·CPI·고용)는 발표 다음 한국장, 금통위는 결정 당일입니다. 내장 일정 <b>2026-11 ~ 2027-12</b> — <span class="mono">ECON_EVENTS</span> 로 덧붙입니다.</p>
               </div>
               <div id="guardStatus" style="margin-top:6px"></div>
 
