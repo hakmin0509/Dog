@@ -350,7 +350,7 @@
       <div class="row"><span>실행 모드</span><b class="ok">모의 (주문 잠금)</b></div>
       <div class="row"><span>토스 API</span><b>준비</b></div>
       <div class="row"><span>킬스위치</span><b>정상</b></div>
-      <div class="row"><span>안전장치</span><b id="railGuard">—</b></div>
+      <div class="row"><span>안전장치</span><b id="railGuard">평온</b></div>
       <div class="row"><span>1회 한도</span><b>50,000원</b></div>
     </div>
     <p class="muted" style="margin:10px 4px 0;line-height:1.5">입력한 값은 브라우저 밖으로 나가지 않습니다.</p>
@@ -456,8 +456,8 @@
               </div>
               <div class="tw">
                 <table>
-                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>qlib+수급</th><th>수급</th></tr></thead>
-                  <tbody id="dScanBody"><tr><td colspan="5" class="muted">계산 중…</td></tr></tbody>
+                  <thead><tr><th>순위</th><th>종목 · 현재가</th><th>qlib+수급</th><th>수급</th></tr></thead>
+                  <tbody id="dScanBody"><tr><td colspan="4" class="muted">계산 중…</td></tr></tbody>
                 </table>
               </div>
               <div id="dScanWinner"></div>
@@ -2009,11 +2009,10 @@ function scanRowsHtml(data, cols, limit, compact){
     var supCls = (r.supply && r.supply.verdict === 'inflow') ? 'up' : (r.supply && r.supply.verdict === 'outflow' ? 'down' : 'muted');
     var rankTxt = r.rank ? (r.rank === 1 ? (compact ? '<span class="badge acc">1등</span>' : '1★') : String(r.rank)) : '—';
     if (compact){
-      /* 대시보드용 — 좁은 칸에 들어가도록 순위·종목·현재가·팩터+수급·수급만 */
+      /* 대시보드용 — 좁은 칸(480px)에 들어가도록 순위·종목(가격)·팩터+수급·수급만 */
       return '<tr' + hl + '>' +
         '<td class="mono">' + rankTxt + '</td>' +
-        '<td>' + escHtml(r.name) + '<span class="sm">' + r.code + '</span></td>' +
-        '<td class="mono">' + fmt(r.price) + '</td>' +
+        '<td>' + escHtml(r.name) + '<span class="sm">' + fmt(r.price) + '원 · ' + r.code + '</span></td>' +
         '<td class="mono">' + scoreTxt + '</td>' +
         '<td class="' + supCls + '">' + escHtml(supTxt) + '</td></tr>';
     }
@@ -2050,7 +2049,7 @@ function renderScan(){
   var data = scanData();
   var on = S.scanner;
   var rows = scanRowsHtml(data, 8, 12);        // 전략 설계 화면: 상위 12개 + 전체 요약
-  var rowsMini = scanRowsHtml(data, 5, 10, true);   // 대시보드: 좁은 칸 → 순위·종목·현재가·팩터+수급·수급
+  var rowsMini = scanRowsHtml(data, 4, 10, true);   // 대시보드: 좁은 칸 → 순위·종목(가격)·팩터+수급·수급
 
   $('f-scanner').checked = on;
   $('d-scanner').checked = on;
@@ -2074,7 +2073,7 @@ function renderScan(){
     ? (data.winner ? '1등 ' + data.winner.name + ' · ' + Math.round(data.winner.score) + '점' : '통과 없음')
     : '꺼짐 · 고정 종목';
   $('scanBody').innerHTML = on ? rows : '<tr><td colspan="8" class="muted">스캐너가 꺼져 있습니다 — 켜면 관심종목 순위표가 나옵니다.</td></tr>';
-  $('dScanBody').innerHTML = on ? rowsMini : '<tr><td colspan="5" class="muted">스캐너가 꺼져 있습니다.</td></tr>';
+  $('dScanBody').innerHTML = on ? rowsMini : '<tr><td colspan="4" class="muted">스캐너가 꺼져 있습니다.</td></tr>';
 
   var w = data.winner;
   var note = '';
@@ -2175,10 +2174,13 @@ function renderHeader(){
 function renderRail(){
   var box = $('railStatus');
   var halted = shadowData(S.strat, 20).typical.kills > 0;
+  var econ = econState();
   box.innerHTML =
     '<div class="row"><span>실행 모드</span><b class="ok">모의 · 잠금</b></div>' +
     '<div class="row"><span>토스 API</span><b>' + (S.eId ? '키 입력됨' : '미입력') + '</b></div>' +
     '<div class="row"><span>킬스위치</span><b class="' + (halted?'warn':'') + '">' + (halted?'경고':'정상') + '</b></div>' +
+    '<div class="row"><span>안전장치</span><b id="railGuard" class="' + (econ.caution ? 'warn' : '') + '">' +
+      (econ.caution ? (econ.action === 'hold' ? '진입 보류' : econ.action === 'reduce' ? '비중 ' + Math.round(econ.factor*100) + '%' : '주의') : '평온') + '</b></div>' +
     '<div class="row"><span>1회 한도</span><b>' + won(S.maxOrder) + '</b></div>';
 }
 
