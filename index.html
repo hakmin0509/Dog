@@ -456,8 +456,8 @@
               </div>
               <div class="tw">
                 <table>
-                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>추세</th><th>거래량</th><th>qlib</th><th>수급</th></tr></thead>
-                  <tbody id="dScanBody"><tr><td colspan="7" class="muted">계산 중…</td></tr></tbody>
+                  <thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>qlib+수급</th><th>수급</th></tr></thead>
+                  <tbody id="dScanBody"><tr><td colspan="5" class="muted">계산 중…</td></tr></tbody>
                 </table>
               </div>
               <div id="dScanWinner"></div>
@@ -1996,7 +1996,7 @@ function scanVerdict(r){
   return '<span class="badge warn">' + escHtml(r.why || '제외') + '</span>';
 }
 
-function scanRowsHtml(data, cols, limit){
+function scanRowsHtml(data, cols, limit, compact){
   if (!data.items.length){
     return '<tr><td colspan="' + cols + '" class="muted">관심종목이 비어 있습니다 — 위 칸에 <span class="mono">001440:대한전선</span> 처럼 넣으세요.</td></tr>';
   }
@@ -2004,16 +2004,27 @@ function scanRowsHtml(data, cols, limit){
   var shown = (limit && data.rows.length > limit) ? data.rows.slice(0, limit) : data.rows;
   var html = shown.map(function(r){
     var hl = r.rank === 1 ? ' style="background:var(--accent-weak)"' : '';
-    var rankTxt = r.rank ? (r.rank === 1 ? (cols > 7 ? '1★' : '<span class="badge acc">1등</span>') : String(r.rank)) : '—';
+    var scoreTxt = (r.score != null ? Math.round(r.score) + '점' + (r.bonus ? '+' + Math.round(r.bonus) : '') : '—');
     var supTxt = supplyLabel(r.supply);
+    var supCls = (r.supply && r.supply.verdict === 'inflow') ? 'up' : (r.supply && r.supply.verdict === 'outflow' ? 'down' : 'muted');
+    var rankTxt = r.rank ? (r.rank === 1 ? (compact ? '<span class="badge acc">1등</span>' : '1★') : String(r.rank)) : '—';
+    if (compact){
+      /* 대시보드용 — 좁은 칸에 들어가도록 순위·종목·현재가·팩터+수급·수급만 */
+      return '<tr' + hl + '>' +
+        '<td class="mono">' + rankTxt + '</td>' +
+        '<td>' + escHtml(r.name) + '<span class="sm">' + r.code + '</span></td>' +
+        '<td class="mono">' + fmt(r.price) + '</td>' +
+        '<td class="mono">' + scoreTxt + '</td>' +
+        '<td class="' + supCls + '">' + escHtml(supTxt) + '</td></tr>';
+    }
     var cells = '<td class="mono">' + rankTxt + '</td>' +
       '<td>' + escHtml(r.name) + '<span class="sm">' + r.code + '</span></td>' +
       '<td class="mono">' + fmt(r.price) + '</td>' +
       '<td class="' + (!r.affordable ? 'muted' : (r.trendOk ? 'up' : 'down')) + '">' + (!r.affordable ? '—' : (r.trendOk ? '통과' : '막힘')) + '</td>' +
       '<td class="mono' + (r.ratio != null && r.ratio >= S.volRatio ? '' : ' muted') + '">' +
         (r.ratio != null ? r.ratio.toFixed(2) + '배' : '—') + '</td>' +
-      '<td class="mono">' + (r.score != null ? Math.round(r.score) + '점' + (r.bonus ? '+' + Math.round(r.bonus) : '') : '—') + '</td>' +
-      '<td class="' + (r.supply && r.supply.verdict === 'inflow' ? 'up' : (r.supply && r.supply.verdict === 'outflow' ? 'down' : 'muted')) + '">' + escHtml(supTxt) + '</td>';
+      '<td class="mono">' + scoreTxt + '</td>' +
+      '<td class="' + supCls + '">' + escHtml(supTxt) + '</td>';
     if (cols > 7) cells += '<td>' + scanVerdict(r) + '</td>';
     return '<tr' + hl + '>' + cells + '</tr>';
   }).join('');
@@ -2039,7 +2050,7 @@ function renderScan(){
   var data = scanData();
   var on = S.scanner;
   var rows = scanRowsHtml(data, 8, 12);        // 전략 설계 화면: 상위 12개 + 전체 요약
-  var rowsMini = scanRowsHtml(data, 7, 10);    // 대시보드: 상위 10개 + 전체 요약
+  var rowsMini = scanRowsHtml(data, 5, 10, true);   // 대시보드: 좁은 칸 → 순위·종목·현재가·팩터+수급·수급
 
   $('f-scanner').checked = on;
   $('d-scanner').checked = on;
@@ -2063,7 +2074,7 @@ function renderScan(){
     ? (data.winner ? '1등 ' + data.winner.name + ' · ' + Math.round(data.winner.score) + '점' : '통과 없음')
     : '꺼짐 · 고정 종목';
   $('scanBody').innerHTML = on ? rows : '<tr><td colspan="8" class="muted">스캐너가 꺼져 있습니다 — 켜면 관심종목 순위표가 나옵니다.</td></tr>';
-  $('dScanBody').innerHTML = on ? rowsMini : '<tr><td colspan="7" class="muted">스캐너가 꺼져 있습니다.</td></tr>';
+  $('dScanBody').innerHTML = on ? rowsMini : '<tr><td colspan="5" class="muted">스캐너가 꺼져 있습니다.</td></tr>';
 
   var w = data.winner;
   var note = '';
