@@ -217,8 +217,12 @@ def print_plan(plan, rule, s: Optional[Settings] = None) -> None:
 
 # ── 명령들 ────────────────────────────────────────────
 def cmd_guards(s: Settings, demo: bool = False) -> int:
-    """안전장치 점검 — 수급 · 공시 · 경제캘린더가 오늘 무엇을 보는지 한 번에."""
-    virtual = demo or not s.has_credentials
+    """안전장치 점검 — 수급 · 공시 · 경제캘린더가 오늘 무엇을 보는지 한 번에.
+
+    수급(네이버 금융)·경제캘린더는 **토스 키가 없어도** 실제로 조회됩니다.
+    가상값을 쓰는 것은 --demo 일 때뿐입니다(공시는 DART_API_KEY 가 있을 때만 실제 조회).
+    """
+    virtual = bool(demo)
     try:
         guards = build_guards(s, demo=virtual)
     except Exception as e:  # noqa: BLE001
@@ -226,8 +230,6 @@ def cmd_guards(s: Settings, demo: bool = False) -> int:
         print(f"   안전장치를 만들지 못했습니다: {e}")
         return 1
     head(f"안전장치 점검 — {now_kst():%Y-%m-%d %H:%M} KST" + (" (가상)" if virtual else ""))
-    if virtual and not demo:
-        print("   (키가 없어 수급은 가상값으로 보여 줍니다 — 공시·경제캘린더는 설정대로 동작합니다.)")
 
     # ① 수급
     print("─ ① 수급 · 공매도 · 거래상태")
