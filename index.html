@@ -597,6 +597,7 @@
                 </div>
               </div>
               <div class="note"><span class="ic">i</span><div>물타기로 평단이 내려가면 두 장치의 기준도 <b>새 평단</b>으로 다시 잡습니다. 옛 고점 때문에 손실로 청산되는 것을 막기 위해서입니다.</div></div>
+              <div class="note"><span class="ic">i</span><div><b>2주 이상 보유 시 +3% 절반 익절 후 트레일링 스탑</b> — 평균 단가 <b>+3.0%</b>에 닿으면 보유의 <b>절반</b>(qty // 2, 최소 1주)을 먼저 익절하고, 남은 수량은 본전 보호·트레일링 스탑이 따라가며 청산합니다. <b>1주 보유</b>는 기존처럼 전량 익절합니다. 일지에는 <span class="mono">[PARTIAL_TP]</span> 로 남고, 같은 포지션에서 두 번 실행하지 않습니다.</div></div>
             </div>
 
             <div class="card">
@@ -1043,19 +1044,19 @@ var STRATS = {
     key:'simons', emoji:'🧮', name:'짐 사이먼스식 분할매수', tag:'초보 추천 · 평균회귀',
     drop:2.0, tranches:5, tp:3.0, sl:5.0, hold:0, closeEod:false, k:0.5, pullback:1.0,
     recommended:true,
-    lines:['기준가에서 −2%마다 5차까지 분할매수','평균 단가 +3%에서 전량 익절','손절 −5% · 트레일링/본전 보호로 이익 반납 방지'],
+    lines:['기준가에서 −2%마다 5차까지 분할매수','2주 이상 보유 시 +3% 절반 익절 후 트레일링 스탑 (1주는 +3% 전량 익절)','손절 −5% · 본전 보호로 이익 반납 방지'],
     vol:0.026, drift:0.0003, rev:0.15, cont:0, seed:1579
   },
   mahaseven: {
     key:'mahaseven', emoji:'🔥', name:'마하세븐 눌림목 단타', tag:'상승 추세 눌림 · 당일 청산',
     drop:1.0, tranches:2, tp:3.0, sl:2.0, hold:60, closeEod:true, k:0.5, pullback:1.0,
-    lines:['상승 추세에서 고점 −1% · −2% 두 번 분할','익절 +3% / 칼손절 −2%','60분 넘으면 시간 청산'],
+    lines:['상승 추세에서 고점 −1% · −2% 두 번 분할','2주 이상 보유 시 +3% 절반 익절 후 트레일링 스탑 (1주는 +3% 익절)','칼손절 −2% · 60분 넘으면 시간 청산'],
     vol:0.026, drift:0.0003, rev:0.15, cont:0, seed:7736
   },
   breakout: {
     key:'breakout', emoji:'⚡', name:'변동성 돌파 단타', tag:'시가 돌파 · 추세 추종',
     drop:0.5, tranches:1, tp:4.0, sl:2.5, hold:0, closeEod:true, k:0.5, pullback:1.0,
-    lines:['시가 + 전일 변동폭 × 0.5 를 위로 뚫으면 1회 진입','익절 +4% / 손절 −2.5%','장 마감 전 자동 청산'],
+    lines:['시가 + 전일 변동폭 × 0.5 를 위로 뚫으면 1회 진입','2주 이상 보유 시 +3% 절반 익절 후 트레일링 스탑 (1주는 +4% 익절)','손절 −2.5% · 장 마감 전 자동 청산'],
     vol:0.026, drift:0.0003, rev:0.15, cont:0, seed:2758
   }
 };
@@ -2384,7 +2385,7 @@ function renderDash(){
 }
 
 function reasonLabel(r){
-  return {TP:'익절', SL:'손절', TIME:'시간 청산', TRAIL:'트레일링', BREAKEVEN:'본전 보호', CLOSE:'장 마감'}[r] || r;
+  return {TP:'익절', PARTIAL_TP:'절반 익절', SL:'손절', TIME:'시간 청산', TRAIL:'트레일링', BREAKEVEN:'본전 보호', CLOSE:'장 마감'}[r] || r;
 }
 
 /* ════════════════════════════════════════════════
@@ -2725,6 +2726,7 @@ function renderRisk(){
     ['qlib 팩터 점수', S.qlibFactor ? S.qlibMin + '점 이상' : '꺼짐'],
     ['트레일링 스탑', S.trail ? '고점 −' + S.trailPct.toFixed(1) + '%' : '꺼짐'],
     ['본전 보호', S.be ? '+' + S.beTrig.toFixed(1) + '% → 평단 +' + S.beBuf.toFixed(1) + '%' : '꺼짐'],
+    ['1차 분할 익절', '2주 이상 · +3.0% 도달 시 절반 익절 → 트레일링'],
     ['가격 이상치', '현재가 ±30% 벗어나면 거부'],
     ['중복 주문 방지', '같은 칸 5초'],
     ['주문 방식', 'marketable LIMIT (현재가 ±0.2%)']
@@ -2836,6 +2838,11 @@ function envText(){
     'BREAKEVEN_PROTECT=' + (S.be ? 'true' : 'false'),
     'BREAKEVEN_TRIGGER_PCT=' + S.beTrig.toFixed(1),
     'BREAKEVEN_BUFFER_PCT=' + S.beBuf.toFixed(1),
+    '',
+    '# ── 단타용 1차 분할 익절 (+3% 절반) ──',
+    '# 보유 2주 이상이 평단 +3% 에 닿으면 절반만 먼저 익절 → 남은 수량은 트레일링·본전 보호',
+    'PARTIAL_TAKE_PROFIT=true',
+    'PARTIAL_TP_PCT=3.0',
     '',
     '# ── 장 운영 ──',
     'MARKET_HOURS_ONLY=true',

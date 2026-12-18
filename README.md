@@ -163,6 +163,11 @@ python bot.py --demo --guards   # 네트워크 없이 같은 점검 (수급은 �
 **장 마감 전 청산**(마감 10분 전)이 옵션으로 붙습니다. 물타기로 평단이 내려가면 두 장치의 기준도 **새 평단**으로
 다시 잡습니다(옛 고점 때문에 손실로 청산되는 것을 막기 위해).
 
+**단타용 1차 분할 익절**(`PARTIAL_TAKE_PROFIT=true` · `PARTIAL_TP_PCT=3.0`)이 기본으로 켜져 있습니다 — 보유 **2주 이상**이면
+평단 **+3.0%**에 닿을 때 보유의 **절반(`qty // 2`, 최소 1주)**만 먼저 익절하고, 남은 수량은 본전 보호·트레일링 스탑이
+따라가며 청산합니다. **1주 보유**는 기존처럼 전량 익절합니다. 일지에는 `[PARTIAL_TP]` 로 남고, 같은 포지션에서
+두 번 실행하지 않습니다(실행 여부는 `risk.json` 의 `partial_taken` 에 저장).
+
 ---
 
 ## 2. 실행 — PC에서 5분
@@ -218,13 +223,14 @@ AWS Lightsail/EC2: 인스턴스(Ubuntu 22.04, 1GB) → **고정 IP 연결 후 �
 | ③ 경제캘린더 | warn/reduce/hold | FOMC·미 CPI·고용·금통위 날 경고 또는 비중 축소·진입 보류 |
 | 트레일링 스탑 | 고점 −1.2% | 이익 반납 방지 |
 | 본전 보호 | +1.5% → +0.2% | 물리면 손실, 오르면 본전 이상에서 정리 |
+| 1차 분할 익절 | 2주 이상 · +3.0% | 보유의 절반(`qty // 2`, 최소 1주)만 먼저 익절 → 남은 수량은 트레일링·본전 보호. 1주는 전량 익절. 일지 `[PARTIAL_TP]` |
 | 가격 이상치 | ±30% | 현재가와 동떨어진 지정가 거부 |
 | rate-limit 방어 | 요청 간 0.15초 | 429면 `Retry-After`/백오프로 최대 4회 |
 | 중복 주문 방지 | 같은 칸 5초 | 연타·재시작 중복 전송 차단 |
 | 주문 방식 | marketable LIMIT | 매수 현재가 +0.2% / 매도 −0.2% |
 
 모든 차단·청산은 `trader/state/journal.jsonl` 과 `status.json` 에 남습니다.
-`python -m unittest discover -s trader/tests -t .` 로 **188개 테스트**가 이 장치들을 검증합니다.
+`python -m unittest discover -s trader/tests -t .` 로 **196개 테스트**가 이 장치들을 검증합니다.
 
 ---
 
@@ -262,7 +268,7 @@ Dog/
 │  ├─ server.py            #   로컬 상태판(읽기 전용)
 │  ├─ config.py            #   .env 로딩·안전 기본값
 │  ├─ Dockerfile · docker-compose.yml · .env.example
-│  └─ tests/               #   188개 테스트 (test_core · test_filters · test_scanner · test_guards)
+│  └─ tests/               #   196개 테스트 (test_core · test_filters · test_scanner · test_guards)
 └─ reference-vibe-trading/ # HKUDS/Vibe-Trading 원본 (MIT, 참고용 보존)
 ```
 

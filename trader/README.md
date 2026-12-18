@@ -77,6 +77,10 @@ docker compose run --rm -p 8787:8787 panel   # 상태판 http://127.0.0.1:8787
 여기에 **트레일링 스탑**(고점 대비 -1.2%면 청산)과 **본전 보호**(+1.5% 도달 시 평단 +0.2% 아래로는 안 팔림),
 **장 마감 전 정리**(마감 10분 전)가 옵션으로 붙습니다. 셋 다 `.env` 로 끄고 켤 수 있습니다.
 
+**단타용 1차 분할 익절**(`PARTIAL_TAKE_PROFIT=true` · `PARTIAL_TP_PCT=3.0`)이 기본으로 켜져 있습니다 — 보유 **2주 이상**이
+평단 **+3.0%**에 닿으면 절반(`qty // 2`, 최소 1주)만 먼저 익절하고, 남은 수량은 본전 보호·트레일링 스탑으로 청산합니다.
+1주 보유는 기존처럼 전량 익절합니다. 일지와 상태에는 `[PARTIAL_TP]` 로 남고, 같은 포지션에서 두 번 실행하지 않습니다.
+
 ### 3-1. 진입 필터 — 사기 전에 자리를 봅니다
 
 세 필터를 **모두 통과할 때만** 신규 진입하고, 청산은 막지 않습니다.
@@ -209,7 +213,7 @@ trader/
   config.py        .env 로딩·안전 기본값
   Dockerfile · docker-compose.yml
   .env.example
-  tests/           test_core · test_filters · test_scanner · test_guards (188개)
+  tests/           test_core · test_filters · test_scanner · test_guards (196개)
 ```
 
 ## 7. 알아 둘 한계

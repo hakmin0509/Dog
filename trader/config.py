@@ -183,6 +183,12 @@ class Settings:
     breakeven_trigger_pct: float = 1.5
     breakeven_buffer_pct: float = 0.2
 
+    # ── 단타용 1차 분할 익절 (+3% 절반) ─────────────
+    # 보유 2주 이상이 평단 +3% 에 닿으면 절반(qty // 2, 최소 1주)을 먼저 익절하고,
+    # 남은 수량은 트레일링 스탑·본전 보호로 청산한다. 1주 보유는 기존 전량 익절.
+    partial_tp: bool = True
+    partial_tp_pct: float = 3.0
+
     # ── 호출 · 비용 ──────────────────────────────────
     poll_seconds: float = 20.0
     min_request_interval: float = 0.15   # 초당 약 6.6회 — 토스 429 버스트 회피
@@ -228,6 +234,8 @@ class Settings:
             w.append("손절·트레일링·본전 보호가 모두 꺼져 있습니다. 손실이 제한되지 않습니다.")
         if self.tranches < 1:
             w.append("분할 차수가 1보다 작습니다. 1차로 맞춥니다.")
+        if self.partial_tp and self.partial_tp_pct <= 0:
+            w.append("분할 익절 기준이 0% 이하입니다. 3.0% 정도를 권합니다.")
         if self.min_request_interval < 0.1:
             w.append("요청 간격이 0.1초 미만입니다. 토스 rate limit(429)에 걸릴 수 있습니다.")
         if not self.trend_filter_enabled and not self.volume_filter_enabled and not self.qlib_factor_enabled:
@@ -306,7 +314,15 @@ class Settings:
             ("경제캘린더(③)", self.econ_summary()),
             ("트레일링 스탑", f"{str(self.trailing).lower()} ({self.trailing_pct:.1f}%)"),
             ("본전 보호", f"{str(self.breakeven).lower()} (+{self.breakeven_trigger_pct:.1f}% → +{self.breakeven_buffer_pct:.1f}%)"),
+            ("분할 익절", self.partial_summary()),
         ]
+
+    def partial_summary(self) -> str:
+        """화면·로그 한 줄 — 단타용 1차 분할 익절 상태."""
+        if not self.partial_tp:
+            return "꺼짐"
+        return (f"켜짐 · 2주 이상 보유가 평단 +{self.partial_tp_pct:.1f}% 도달 시 절반 익절 → "
+                "남은 수량은 트레일링·본전 보호로")
 
     # ── 파생 값 (안전장치) ───────────────────────────
     def supply_summary(self) -> str:
@@ -433,6 +449,8 @@ class Settings:
             breakeven=_bool(get("BREAKEVEN_PROTECT"), True),
             breakeven_trigger_pct=abs(_float(get("BREAKEVEN_TRIGGER_PCT"), 1.5)),
             breakeven_buffer_pct=_float(get("BREAKEVEN_BUFFER_PCT"), 0.2),
+            partial_tp=_bool(get("PARTIAL_TAKE_PROFIT"), True),
+            partial_tp_pct=abs(_float(get("PARTIAL_TP_PCT"), 3.0)),
             poll_seconds=max(3.0, _float(get("POLL_SECONDS"), 20.0)),
             min_request_interval=max(0.05, _float(get("MIN_REQUEST_INTERVAL"), 0.15)),
             market_hours_only=_bool(get("MARKET_HOURS_ONLY"), True),

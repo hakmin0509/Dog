@@ -8,6 +8,7 @@
   · 급락 감지            (관찰 창 안 최고가 대비 -3% → 신규 매수 금지 + 경보)
   · 트레일링 스탑        (고점 대비 -1.2% 밀리면 보유 청산)
   · 본전 보호            (+1.5% 도달 시 손절선을 평균가 +0.2%로 끌어올림)
+  · 1차 분할 익절        (2주 이상 보유가 평단 +3%에 닿으면 절반만 먼저 익절 → 남은 수량은 보호선으로)
   · 중복 주문 방지       (같은 칸/같은 방향 연속 주문 차단)
 """
 from __future__ import annotations
@@ -42,6 +43,8 @@ class Limits:
     breakeven: bool = True
     breakeven_trigger_pct: float = 1.5
     breakeven_buffer_pct: float = 0.2
+    partial_tp: bool = True            # 단타용 1차 분할 매도 — 2주 이상 보유가 +3%에 닿으면 절반만 익절
+    partial_tp_pct: float = 3.0
     price_sanity_pct: float = 30.0     # 현재가 대비 ±30% 벗어난 지정가는 거부
 
 
@@ -52,6 +55,7 @@ class Position:
     high_water: float = 0.0
     trailing_armed: bool = False
     breakeven_armed: bool = False
+    partial_taken: bool = False        # 1차 분할 익절을 이미 했는가 — risk.json 에 저장돼 중복 매도를 막는다
 
     def reset(self) -> None:
         self.qty = 0
@@ -59,6 +63,7 @@ class Position:
         self.high_water = 0.0
         self.trailing_armed = False
         self.breakeven_armed = False
+        self.partial_taken = False
 
 
 class RiskManager:
@@ -163,6 +168,7 @@ class RiskManager:
         p.avg_price = total_cost / p.qty if p.qty else 0.0
         # 평단이 바뀌면 트레일링·본전 기준도 새로 잡는다.
         # (물타기 뒤 옛 고점으로 트레일링이 즉시 걸려 손실 청산되는 것을 막는다)
+        # partial_taken 은 건드리지 않는다 — 1차 분할 익절은 한 포지션에서 한 번만 한다.
         p.high_water = max(p.avg_price, price)
         p.trailing_armed = False
         p.breakeven_armed = False
@@ -182,9 +188,25 @@ class RiskManager:
             p.reset()
         return pnl
 
+    def note_partial_sell(self, price: float, qty: int, reason: str = "PARTIAL_TP") -> int:
+        """1차 분할 익절 체결 반영 — 보유가 남아 있으면 partial_taken 을 세워 다시 실행하지 않는다.
+
+        남은 수량(qty > 0)은 보호선(트레일링·본전)이 그대로 따라가며 청산한다.
+        """
+        pnl = self.note_sell(price, qty, reason)
+        p = self.position
+        if p.qty > 0:
+            p.partial_taken = True
+            self.log_event(
+                "PARTIAL_TP",
+                f"[PARTIAL_TP] 1차 분할 익절 — {qty}주 @ {price:,.0f}원 · "
+                f"남은 {p.qty}주는 트레일링·본전 보호로 청산",
+            )
+        return pnl
+
     # ── 가격 관찰 ─────────────────────────────────────
     def observe(self, price: float, now: Optional[float] = None) -> List[str]:
-        """가격을 관찰해 이벤트를 돌려준다. 청산 신호: TRAIL / BREAKEVEN."""
+        """가격을 관찰해 이벤트를 돌려준다. 청산 신호: TRAIL / BREAKEVEN, 분할 매도 신호: PARTIAL_TP."""
         now = time.time() if now is None else now
         self.last_price = float(price)
         self._ticks.append((now, float(price)))
@@ -224,7 +246,20 @@ class RiskManager:
                 be_stop = p.avg_price * (1 + self.limits.breakeven_buffer_pct / 100)
                 if p.breakeven_armed and price <= be_stop:
                     events.append("BREAKEVEN")
+            # 단타용 1차 분할 익절 — 2주 이상 보유가 평단 +3% 에 닿으면 절반만 먼저 판다.
+            # 이미 한 번 한 포지션(partial_taken)과 1주 보유는 건너뛴다 — 남은 수량은 위 보호선이 따라간다.
+            if self.limits.partial_tp and not p.partial_taken and p.qty >= 2:
+                partial_line = p.avg_price * (1 + self.limits.partial_tp_pct / 100)
+                if price >= partial_line:
+                    events.append("PARTIAL_TP")
         return events
+
+    def partial_tp_price(self) -> float:
+        """1차 분할 익절 기준가 — 지금 조건(2주 이상 · 아직 안 함)이 아니면 0."""
+        p = self.position
+        if self.limits.partial_tp and p.avg_price > 0 and p.qty >= 2 and not p.partial_taken:
+            return p.avg_price * (1 + self.limits.partial_tp_pct / 100)
+        return 0.0
 
     def trailing_stop_price(self) -> float:
         p = self.position
@@ -278,6 +313,7 @@ class RiskManager:
             "last_price": self.last_price,
             "trailing_stop": round(self.trailing_stop_price(), 2),
             "breakeven_stop": round(self.breakeven_stop_price(), 2),
+            "partial_tp_price": round(self.partial_tp_price(), 2),
             "cooldown_left_sec": max(0, int(self._cooldown_until - time.time())),
             "events": self.events[-30:],
         }

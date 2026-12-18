@@ -9,10 +9,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from trader.config import Settings, mask, parse_env_file
-from trader.engine import Engine, PaperBroker
+from trader.engine import Engine, PaperBroker, TossBroker
 from trader.risk import Limits, RiskManager
 from trader.shadow import simulate
 from trader.strategies import (
@@ -349,6 +350,243 @@ class ShadowTests(unittest.TestCase):
         tight = Limits(daily_loss_limit_pct=0.2)
         r = simulate("mahaseven", 72_000, 100_000, days=20, limits=tight)
         self.assertGreaterEqual(r["kills"], 0)
+
+
+# ── 단타용 1차 분할 익절 (+3% 절반) ─────────────────────
+class _NoGuards:
+    """안전장치 없이 엔진 경로만 보기 위한 스텁 — 네트워크를 타지 않는다."""
+
+    def as_dict(self):
+        return {"enabled": False}
+
+    def check_entry(self, *args, **kwargs):
+        return SimpleNamespace(blocked=False, code="ok", reason="", size_factor=1.0, as_dict=lambda: {})
+
+
+class _FakeTossClient:
+    """TossBroker 가 쓰는 최소 인터페이스 — 주문은 orders 에만 기록한다."""
+
+    def __init__(self, price: float, qty: int = 0, avg: float = 0.0, live: bool = False):
+        self.live_orders = live
+        self.price_now = float(price)
+        self.qty = int(qty)
+        self.avg = float(avg)
+        self.orders = []
+
+    def quote(self, symbol):
+        return {"symbol": symbol, "price": self.price_now}
+
+    def day_context(self, symbol):
+        return {"prev_close": self.price_now, "prev_range": self.price_now * 0.02, "today_open": self.price_now}
+
+    def candles(self, symbol, interval="1d", count=2):
+        return []
+
+    def buying_power(self, currency="KRW"):
+        return 1_000_000.0
+
+    def position(self, symbol):
+        return {"qty": self.qty, "avg_price": self.avg}
+
+    def order(self, symbol, side, qty, price=None, order_type="LIMIT", time_in_force="DAY"):
+        self.orders.append({"symbol": symbol, "side": side, "qty": qty, "price": price, "type": order_type})
+        if side == "SELL":
+            self.qty = max(0, self.qty - qty)
+        return {"sent": self.live_orders, "orderId": "FAKE-1" if self.live_orders else "", "raw": {}}
+
+
+def _journal(state_dir) -> list:
+    path = Path(state_dir) / "journal.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+class PartialTakeProfitTests(unittest.TestCase):
+    """2주 이상 보유가 +3% 에 닿으면 절반만 익절, 남은 수량은 보호선으로 — 1주는 기존 전량 익절."""
+
+    def _engine(self, price=10_000, cash=1_000_000, per_buy=50_000, **kw):
+        s = make_settings(symbol="005930", symbol_name="테스트", base_price=price,
+                          per_buy_krw=per_buy, per_order_krw=per_buy, **kw)
+        broker = PaperBroker(cash=cash, price=price, symbol="005930", name="테스트")
+        engine = Engine(broker, s, state_dir=Path(s.state_dir))
+        return s, broker, engine
+
+    def test_qty_ge_2_takes_half_profit_at_plus_3pct(self):
+        s, broker, engine = self._engine(price=10_000)
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 5)            # 1차 사다리에서 5주
+        avg = engine.risk.position.avg_price
+
+        broker.set_price(avg * 1.0305)              # +3.05% → 1차 분할 익절
+        snap = engine.cycle(force=True)
+
+        self.assertEqual(snap["qty"], 3)            # 5주 중 절반(5 // 2 = 2주)만 매도
+        self.assertTrue(engine.risk.position.partial_taken)
+        sells = [a for a in snap["actions"] if a.get("action") == "SELL"]
+        self.assertEqual(len(sells), 1)
+        self.assertEqual(sells[0].get("code"), "PARTIAL_TP")
+        self.assertEqual(sells[0].get("qty"), 2)
+        self.assertIn("[PARTIAL_TP]", sells[0]["reason"])
+        self.assertIn("PARTIAL_TP", snap["events"])
+
+        rows = _journal(s.state_dir)
+        partial = [r for r in rows if r.get("code") == "PARTIAL_TP"]
+        self.assertEqual(len(partial), 1)
+        self.assertEqual(partial[0]["qty"], 2)
+        self.assertIn("[PARTIAL_TP]", partial[0]["reason"])
+        self.assertGreater(engine.risk.realized_pnl, 0)
+        self.assertTrue(any(e.get("kind") == "PARTIAL_TP" for e in engine.risk.events))
+
+    def test_repeat_checks_do_not_sell_twice_and_rest_rides_trailing(self):
+        s, broker, engine = self._engine(price=10_000)
+        engine.cycle(force=True)                     # 5주 매수
+        avg = engine.risk.position.avg_price
+        broker.set_price(avg * 1.031)                # +3.1% → 절반 익절(2주)
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 3)
+        orders_after = engine.risk.orders_today
+
+        # 같은 가격에서 연속으로 다시 체크해도 추가 매도가 없다
+        for _ in range(3):
+            snap = engine.cycle(force=True)
+            self.assertEqual(snap["qty"], 3)
+            self.assertFalse(any(a.get("action") in ("SELL", "ERROR") for a in snap["actions"]))
+            self.assertNotIn("PARTIAL_TP", snap["events"])
+        self.assertEqual(engine.risk.orders_today, orders_after)
+
+        # 더 올라도 남은 수량을 전량 TP 로 팔지 않는다 — 트레일링/본전 보호가 따라간다
+        broker.set_price(avg * 1.045)
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 3)
+        self.assertEqual(engine.risk.orders_today, orders_after)
+
+        # 고점 대비 -1.2% 밀리면 남은 3주가 트레일링 스탑으로 청산된다
+        high = avg * 1.045
+        broker.set_price(high * (1 - 0.0121))
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 0)
+        self.assertTrue(any(a.get("action") == "SELL" and a.get("reason") == "트레일링 스탑"
+                            for a in snap["actions"]))
+        rows = _journal(s.state_dir)
+        self.assertEqual(sum(1 for r in rows if r.get("code") == "PARTIAL_TP"), 1)
+        self.assertEqual(sum(r["qty"] for r in rows if r.get("code") == "PARTIAL_TP"), 2)
+        self.assertTrue(any(r.get("reason") == "트레일링 스탑" and r["qty"] == 3 for r in rows[-1:]))
+
+    def test_single_share_skips_partial_and_takes_full_tp(self):
+        s, broker, engine = self._engine(price=50_000, per_buy=50_000)
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 1)            # 1주 보유
+        avg = engine.risk.position.avg_price
+
+        broker.set_price(avg * 1.031)                # +3.1% → 기존 전량 익절
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 0)
+        self.assertNotIn("PARTIAL_TP", snap["events"])
+        sells = [a for a in snap["actions"] if a.get("action") == "SELL"]
+        self.assertEqual(len(sells), 1)
+        self.assertIn("익절", sells[0].get("reason", ""))
+        self.assertNotEqual(sells[0].get("code"), "PARTIAL_TP")
+        rows = _journal(s.state_dir)
+        self.assertFalse(any(r.get("code") == "PARTIAL_TP" or "[PARTIAL_TP]" in r.get("reason", "") for r in rows))
+
+    def test_risk_state_persists_partial_taken_and_blocks_repeat(self):
+        limits = Limits(max_order_krw=50_000, daily_limit_krw=200_000,
+                        trailing=True, trailing_pct=1.2,
+                        breakeven=True, breakeven_trigger_pct=1.5, breakeven_buffer_pct=0.2)
+        rm = RiskManager(limits)
+        rm.roll_day(1_000_000, day="2026-12-15")
+        rm.note_order("BUY", 10_000, 4)
+        self.assertAlmostEqual(rm.partial_tp_price(), 10_300)
+        self.assertIn("PARTIAL_TP", rm.observe(10_300, now=100))
+
+        rm.note_partial_sell(10_300, 2)
+        self.assertEqual(rm.position.qty, 2)
+        self.assertTrue(rm.position.partial_taken)
+        self.assertEqual(rm.partial_tp_price(), 0.0)
+        self.assertNotIn("PARTIAL_TP", rm.observe(10_310, now=110))
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "risk.json"
+            rm.save(path)
+            other = RiskManager(limits)
+            self.assertTrue(other.load(path))
+            self.assertTrue(other.position.partial_taken)
+            self.assertEqual(other.position.qty, 2)
+            self.assertNotIn("PARTIAL_TP", other.observe(10_400, now=120))
+
+        # 1주 보유는 분할 매도 신호를 내지 않는다
+        one = RiskManager(limits)
+        one.roll_day(1_000_000, day="2026-12-15")
+        one.note_order("BUY", 10_000, 1)
+        self.assertEqual(one.partial_tp_price(), 0.0)
+        self.assertNotIn("PARTIAL_TP", one.observe(10_500, now=130))
+
+    def test_dry_run_records_partial_without_sending_orders(self):
+        client = _FakeTossClient(price=10_000, live=False)
+        broker = TossBroker(client, "005930", "테스트")
+        broker.quote()
+        broker._paper = PaperBroker(cash=1_000_000, price=10_000, symbol="005930", name="테스트")
+        s = make_settings(base_price=10_000, per_buy_krw=50_000, per_order_krw=50_000,
+                          trend_filter_enabled=False, volume_filter_enabled=False,
+                          qlib_factor_enabled=False, scanner_enabled=False)
+        engine = Engine(broker, s, state_dir=Path(s.state_dir), guards=_NoGuards())
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 5)
+        avg = engine.risk.position.avg_price
+
+        client.price_now = avg * 1.031
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 3)
+        self.assertTrue(engine.risk.position.partial_taken)
+        self.assertEqual(client.orders, [], "DRY_RUN 에서는 실제 주문이 나가면 안 된다")
+        self.assertTrue(any(a.get("code") == "PARTIAL_TP" for a in snap["actions"]))
+        self.assertTrue(any(r.get("code") == "PARTIAL_TP" for r in _journal(s.state_dir)))
+
+    def test_live_partial_sends_half_sell_order(self):
+        client = _FakeTossClient(price=10_300, qty=4, avg=10_000.0, live=True)
+        broker = TossBroker(client, "005930", "테스트")
+        s = make_settings(base_price=9_000, per_buy_krw=50_000, per_order_krw=50_000,
+                          trend_filter_enabled=False, volume_filter_enabled=False,
+                          qlib_factor_enabled=False, scanner_enabled=False)
+        engine = Engine(broker, s, state_dir=Path(s.state_dir), guards=_NoGuards())
+        engine.risk.note_order("BUY", 10_000, 4)     # 실전 계좌의 보유 4주 · 평단 1만 원
+
+        snap = engine.cycle(force=True)
+
+        self.assertEqual(len(client.orders), 1)
+        self.assertEqual(client.orders[0]["side"], "SELL")
+        self.assertEqual(client.orders[0]["qty"], 2)      # 4주 중 절반
+        self.assertEqual(client.orders[0]["type"], "LIMIT")
+        self.assertEqual(snap["qty"], 2)
+        self.assertTrue(engine.risk.position.partial_taken)
+        self.assertTrue(any(a.get("code") == "PARTIAL_TP" for a in snap["actions"]))
+
+        # 같은 가격으로 다시 돌아도 두 번 팔지 않는다
+        snap = engine.cycle(force=True)
+        self.assertEqual(len(client.orders), 1)
+        self.assertEqual(snap["qty"], 2)
+
+    def test_partial_tp_can_be_switched_off_by_settings(self):
+        s, broker, engine = self._engine(price=10_000, partial_tp=False)
+        engine.cycle(force=True)                    # 5주
+        avg = engine.risk.position.avg_price
+        broker.set_price(avg * 1.031)
+        snap = engine.cycle(force=True)
+        self.assertEqual(snap["qty"], 0)           # 기존 전량 익절로 동작
+        self.assertFalse(any(a.get("code") == "PARTIAL_TP" for a in snap["actions"]))
+
+    def test_settings_env_defaults_and_override(self):
+        s = Settings()
+        self.assertTrue(s.partial_tp)
+        self.assertEqual(s.partial_tp_pct, 3.0)
+        d = Path(tempfile.mkdtemp())
+        env = d / ".env"
+        env.write_text("PARTIAL_TAKE_PROFIT=false\nPARTIAL_TP_PCT=2.5\n", encoding="utf-8")
+        with patch.dict("os.environ", {}, clear=True):
+            s2 = Settings.load(env)
+        self.assertFalse(s2.partial_tp)
+        self.assertEqual(s2.partial_tp_pct, 2.5)
 
 
 # ── 엔진 ──────────────────────────────────────────────

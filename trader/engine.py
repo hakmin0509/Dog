@@ -298,6 +298,8 @@ class Engine:
             breakeven=settings.breakeven,
             breakeven_trigger_pct=settings.breakeven_trigger_pct,
             breakeven_buffer_pct=settings.breakeven_buffer_pct,
+            partial_tp=settings.partial_tp,
+            partial_tp_pct=settings.partial_tp_pct,
         )
         self.risk = risk or RiskManager(limits, state_path=self.state_dir / "risk.json")
         self.plan: Optional[Plan] = None
@@ -594,28 +596,38 @@ class Engine:
             if self.entry_time:
                 held = (now_kst() - self.entry_time).total_seconds() / 60
             reason = None
+            partial_attempted = False
             if "TRAIL" in events:
                 # 보호선은 '트리거'일 뿐, 체결은 지금 시장가로 한다
                 reason = ("TRAIL", price, "트레일링 스탑")
             elif "BREAKEVEN" in events:
                 reason = ("BREAKEVEN", price, "본전 보호")
-            else:
-                ex = evaluate_exit(self.rule, pos["avg_price"], price, held, self.s.stop_loss_pct)
-                if ex.action:
-                    reason = (ex.action, ex.price or price, ex.reason)
-            if reason is None and self.s.close_before_minutes and is_market_open(now) and \
-                    minutes_to_close(now) <= self.s.close_before_minutes:
-                reason = ("CLOSE", price, "장 마감 전 정리")
-            if reason:
-                code, px, label = reason
-                res = self.broker.sell(px, int(pos["qty"]), code)
-                if res.get("ok"):
-                    pnl = self.risk.note_sell(res["filled_price"], int(pos["qty"]), code)
-                    self.entry_time = None
-                    actions.append({"action": "SELL", "reason": label, "price": res["filled_price"], "pnl": pnl})
-                    self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": pos["qty"],
-                                    "reason": label, "pnl": pnl})
+            elif "PARTIAL_TP" in events and pos["qty"] >= 2:
+                # 단타용 1차 분할 매도 — 평단 +3% 에 닿으면 보유의 절반만 먼저 익절한다.
+                # 남은 수량은 이 사이클에서 팔지 않고, 다음 사이클부터 본전 보호·트레일링 스탑이 따라간다.
+                partial_attempted = True
+                self._take_partial_profit(price, int(pos["qty"]), actions)
                 pos = self.broker.position()
+            if not partial_attempted:
+                if reason is None:
+                    ex = evaluate_exit(self.rule, pos["avg_price"], price, held, self.s.stop_loss_pct)
+                    # 1차 분할 익절을 마친 포지션의 남은 수량은 전량 TP 로 팔지 않는다 —
+                    # 보호선(트레일링·본전)이 고점을 따라가며 청산한다. 손절·시간·마감은 그대로다.
+                    if ex.action and not (ex.action == "TP" and self._partial_taken()):
+                        reason = (ex.action, ex.price or price, ex.reason)
+                if reason is None and self.s.close_before_minutes and is_market_open(now) and \
+                        minutes_to_close(now) <= self.s.close_before_minutes:
+                    reason = ("CLOSE", price, "장 마감 전 정리")
+                if reason:
+                    code, px, label = reason
+                    res = self.broker.sell(px, int(pos["qty"]), code)
+                    if res.get("ok"):
+                        pnl = self.risk.note_sell(res["filled_price"], int(pos["qty"]), code)
+                        self.entry_time = None
+                        actions.append({"action": "SELL", "reason": label, "price": res["filled_price"], "pnl": pnl})
+                        self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": pos["qty"],
+                                        "reason": label, "pnl": pnl})
+                    pos = self.broker.position()
 
         # 진입 판단
         if not self.risk.halted and self.plan:
@@ -678,6 +690,37 @@ class Engine:
         snap["actions"] = actions
         snap["events"] = events
         return snap
+
+    # ── 1차 분할 익절 (+3% 절반) ───────────────────────
+    def _partial_taken(self) -> bool:
+        return bool(getattr(self.risk.position, "partial_taken", False))
+
+    def _take_partial_profit(self, price: float, qty: int, actions: List[Dict[str, Any]]) -> bool:
+        """보유의 절반(qty // 2, 최소 1주)만 먼저 익절하고 partial_taken 을 남긴다.
+
+        broker.sell 을 그대로 쓰므로 DRY_RUN(모의 체결 기록)과 실전 주문이 같은 경로로 처리된다.
+        실패하면 partial_taken 을 세우지 않아 다음 사이클에 다시 시도한다.
+        """
+        half = max(1, int(qty) // 2)
+        if half >= qty:
+            half = int(qty) - 1          # 남은 수량을 보호선이 따라갈 수 있게 최소 1주는 남긴다
+        if half <= 0:
+            return False
+        pct = float(getattr(self.risk.limits, "partial_tp_pct", 3.0))
+        label = f"[PARTIAL_TP] 1차 분할 익절 (+{pct:.1f}% 절반)"
+        res = self.broker.sell(price, half, "PARTIAL_TP")
+        if not res.get("ok"):
+            log.warning("[PARTIAL_TP] 분할 매도 실패 — 다음 주기에 다시 시도: %s", res.get("error", ""))
+            actions.append({"action": "ERROR", "code": "PARTIAL_TP", "reason": res.get("error", "")})
+            return False
+        pnl = self.risk.note_partial_sell(res["filled_price"], half, "PARTIAL_TP")
+        actions.append({"action": "SELL", "reason": label, "code": "PARTIAL_TP",
+                        "price": res["filled_price"], "qty": half, "pnl": pnl})
+        self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": half,
+                        "reason": label, "code": "PARTIAL_TP", "pnl": pnl})
+        log.info("%s %d주 @ %.0f · 남은 %d주는 트레일링·본전 보호로", label, half,
+                 res["filled_price"], self.risk.position.qty)
+        return True
 
     # ── 진입 필터 ────────────────────────────────────
     def _entry_gate(self, price: float, now: Optional[datetime] = None) -> Optional[FilterDecision]:
