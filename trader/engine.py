@@ -419,8 +419,14 @@ class Engine:
         if self.filters is not None:
             self.filters.reset()             # 캐시된 일봉은 이전 종목 것이다
         score = f"{cand.factor_score:.0f}점" if cand.factor_score is not None else "—"
+        extras = []
+        if getattr(cand, "bonus", 0):
+            extras.append(f"수급 +{cand.bonus:.1f}")
+        if getattr(cand, "volume_bonus", 0):
+            extras.append(f"거래량 3배↑ 양봉 +{cand.volume_bonus:.0f}점")
+        extra_txt = (" · " + " · ".join(extras)) if extras else ""
         self.log_trade({"side": "SCAN", "price": round(cand.price, 2), "qty": 0,
-                        "reason": f"다종목 스캔 1등 — {cand.label} 팩터 {score}"})
+                        "reason": f"다종목 스캔 1등 — {cand.label} 팩터 {score}{extra_txt}"})
         return True
 
     def scan_state(self) -> Dict[str, Any]:

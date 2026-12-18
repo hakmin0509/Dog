@@ -246,6 +246,73 @@ def volume_ratio(prior_volumes: Sequence[float], today_volume: float, lookback: 
     return max(0.0, float(today_volume)) / avg
 
 
+# ── 거래량 3배↑ 양봉 가산점 (스캐너 순위 전용) ─────────
+# 진입 필터(거래량 1.3배 등)와 손절 규칙은 그대로 두고, **통과 종목의 순위**만 높인다.
+# 오늘 거래량(장중이면 환산)이 20일 평균의 3.0배 이상이면서 당일 봉이 양봉(종가 > 시가)이면
+# 팩터 점수에 +6점을 더한다.
+DEFAULT_VOLUME_BONUS_RATIO = 3.0
+DEFAULT_VOLUME_BONUS_POINTS = 6.0
+
+
+def is_bullish_candle(candles: Optional[Sequence[Dict[str, Any]]], price: float) -> bool:
+    """오늘 봉이 양봉인가 — 당일 종가(현재가) > 당일 시가. 시가를 모르면 양봉으로 보지 않는다."""
+    if not candles:
+        return False
+    try:
+        last = candles[-1]
+        open_ = float(last.get("open") or 0.0)
+        close = float(price or 0.0)
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return open_ > 0 and close > open_
+
+
+def evaluate_volume_bonus(
+    candles: Optional[Sequence[Dict[str, Any]]],
+    price: float,
+    *,
+    ratio: Optional[float] = None,
+    threshold: float = DEFAULT_VOLUME_BONUS_RATIO,
+    points: float = DEFAULT_VOLUME_BONUS_POINTS,
+    lookback: int = 20,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """'거래량 3배 이상 + 양봉' 스캐너 가산점을 판정한다(순수 함수 — 필터·손절과 무관).
+
+    · ratio 를 넘기면 그 값을 쓴다(장중 환산 배수 포함). 없으면 일봉 거래량으로 계산한다.
+    · 조건: ratio ≥ threshold(기본 3.0) **그리고** 당일 종가(현재가) > 시가(양봉).
+    · 조건을 만족할 때만 points(기본 6점)를 돌려주고, 아니면 0점이다.
+    """
+    out: Dict[str, Any] = {
+        "ok": False,
+        "points": 0.0,
+        "threshold": float(threshold),
+        "ratio": ratio,
+        "bullish": False,
+        "reason": "",
+    }
+    if points <= 0 or threshold <= 0:
+        out["reason"] = "거래량 3배↑ 양봉 가산점 꺼짐"
+        return out
+    r = ratio
+    if r is None:
+        _closes, volumes = split_candles(candles)
+        r = evaluate_volume(volumes, threshold, lookback, now).get("ratio")
+    r = float(r) if r is not None else None
+    bullish = is_bullish_candle(candles, price)
+    out["ratio"] = r
+    out["bullish"] = bullish
+    if r is not None and r >= float(threshold) and bullish:
+        out.update(
+            ok=True,
+            points=float(points),
+            reason=f"거래량 {r:.2f}배 ≥ {float(threshold):.1f}배 + 양봉 → 가산 +{float(points):.0f}점",
+        )
+    elif r is not None and r >= float(threshold):
+        out["reason"] = f"거래량 {r:.2f}배지만 음봉 — 가산점 없음"
+    return out
+
+
 def evaluate_volume(
     volumes: Sequence[float],
     ratio: float = 1.3,

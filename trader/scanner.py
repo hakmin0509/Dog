@@ -4,7 +4,7 @@
 - 지금까지 엔진은 `TOSS_SYMBOL` 한 종목만 봤다. 그 종목이 오늘 하락 추세면 필터가 진입을 막고,
   봇은 하루 종일 아무것도 하지 않는다. 종목 선택은 사람이 했고, 그 선택이 틀리면 규칙이 아무리 좋아도 소용이 없다.
 - 그래서 매 사이클(기본 180초) 관심종목(WATCHLIST, 기본 52종목)을 순서대로 훑어, **필터를 통과한 종목 중
-  qlib 팩터 점수가 가장 높은 하나**를 골라 그 종목으로 진입한다.
+  (qlib 팩터 점수 + 가산점)이 가장 높은 하나**를 골라 그 종목으로 진입한다.
 
 한 종목당 판단 순서 (요구사항 ①~④)
   ① 현재가 ≤ 1회 주문 한도(PER_ORDER_KRW) — 1주라도 살 수 있어야 후보. 넘으면 `price_over` 로 제외.
@@ -16,6 +16,9 @@
   ⑤ 안전장치(`guards.py`) — DART 악재 공시·거래정지·공매도 경고면 제외하고, 외국인·기관 순매수면
      팩터 점수에 **가산점**을 더해 순위를 정한다(`SUPPLY_BONUS_POINTS`, 기본 최대 +8점).
      조회 실패는 제외가 아니라 '판단 보류'다 — API 한 번 끊겼다고 후보를 버리지 않는다.
+  ⑥ 거래량 3배↑ 양봉 가산점 — 통과 종목의 **순위 점수**에만 더한다(필터·손절 규칙은 그대로).
+     오늘 거래량(장중 환산)이 20일 평균의 `VOLUME_BONUS_RATIO`(기본 3.0)배 이상이면서
+     당일 봉이 양봉(현재가 > 시가)이면 +`VOLUME_BONUS_POINTS`(기본 6점).
 
 지키는 선
 - **보유 중이면 스캔하지 않는다.** 포지션이 있으면 그 종목의 익절·손절·트레일링·장마감 청산이 우선이다.
@@ -36,12 +39,12 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
-    from .filters import FilterDecision, evaluate, factor_score, now_kst
+    from .filters import FilterDecision, evaluate, evaluate_volume_bonus, factor_score, now_kst
     from .guards import SymbolGuard
     from .supply import ShortsWatch
     from .disclosure import DartDisclosure, parse_block_list
 except ImportError:  # pragma: no cover - 단독 실행 경로
-    from filters import FilterDecision, evaluate, factor_score, now_kst
+    from filters import FilterDecision, evaluate, evaluate_volume_bonus, factor_score, now_kst
     from guards import SymbolGuard
     from supply import ShortsWatch
     from disclosure import DartDisclosure, parse_block_list
@@ -305,7 +308,9 @@ class Candidate:
     parts: Dict[str, float] = field(default_factory=dict)
     decision: Optional[FilterDecision] = None
     bonus: float = 0.0                 # 수급 가산점 (팩터 점수에 더한다)
+    volume_bonus: float = 0.0          # 거래량 3배↑ 양봉 가산점 (팩터 점수에 더한다)
     supply_label: str = "—"            # '순매수 +6.0' 같은 표시
+    volume_bonus_reason: str = ""      # '거래량 3.20배 ≥ 3.0배 + 양봉 → 가산 +6점'
     guard: Optional[SymbolGuard] = None
     error: str = ""
 
@@ -318,10 +323,20 @@ class Candidate:
         return float(self.factor_score) if self.factor_score is not None else -1.0
 
     @property
+    def total_bonus(self) -> float:
+        """수급 가산점 + 거래량 3배↑ 양봉 가산점."""
+        return float(self.bonus or 0.0) + float(self.volume_bonus or 0.0)
+
+    @property
+    def volume_bonus_label(self) -> str:
+        """'거래량 3배↑ 양봉 +6점' — 가산점이 있을 때만."""
+        return f"거래량 3배↑ 양봉 +{self.volume_bonus:.0f}점" if self.volume_bonus else ""
+
+    @property
     def total_score(self) -> float:
-        """순위를 정하는 점수 — 팩터 점수 + 수급 가산점."""
+        """순위를 정하는 점수 — 팩터 점수 + 수급 가산점 + 거래량 3배↑ 양봉 가산점."""
         base = float(self.factor_score) if self.factor_score is not None else 0.0
-        return base + float(self.bonus or 0.0)
+        return base + self.total_bonus
 
     @property
     def trend_label(self) -> str:
@@ -330,7 +345,7 @@ class Candidate:
         return "통과" if self.trend_ok else "막힘"
 
     def sort_key(self) -> Tuple[float, float, str]:
-        """1등 판정 — (팩터+수급) ↓, 동점이면 거래량 배수 ↓, 그다음 코드(결정적 순서)."""
+        """1등 판정 — (팩터+수급+거래량 3배↑ 양봉) ↓, 동점이면 거래량 배수 ↓, 그다음 코드(결정적 순서)."""
         return (-self.total_score, -(self.volume_ratio or 0.0), self.symbol)
 
     def as_dict(self) -> Dict[str, Any]:
@@ -347,6 +362,10 @@ class Candidate:
             "factor_ok": self.factor_ok,
             "factor_score": self.factor_score,
             "bonus": round(float(self.bonus or 0.0), 1),
+            "volume_bonus": round(float(self.volume_bonus or 0.0), 1),
+            "volume_bonus_label": self.volume_bonus_label,
+            "volume_bonus_reason": self.volume_bonus_reason,
+            "total_bonus": round(self.total_bonus, 1),
             "total_score": round(self.total_score, 1),
             "volume_ratio": self.volume_ratio,
             "ma_short": self.ma_short,
@@ -417,6 +436,8 @@ class Scanner:
         request_interval: float = 0.15,
         guards: Any = None,
         bonus_max: float = 8.0,
+        volume_bonus_points: float = 6.0,
+        volume_bonus_ratio: float = 3.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = now_kst,
@@ -438,6 +459,8 @@ class Scanner:
         self.request_interval = max(0.0, float(request_interval))
         self.guards = guards          # GuardSet — 없으면 ⑤ 단계를 건너뛴다(기존 동작 그대로)
         self.bonus_max = float(bonus_max)
+        self.volume_bonus_points = max(0.0, float(volume_bonus_points or 0.0))
+        self.volume_bonus_ratio = float(volume_bonus_ratio or 0.0)
         self._sleep = sleep
         self._clock = clock
         self._now = now
@@ -547,6 +570,27 @@ class Scanner:
             except Exception as e:  # noqa: BLE001 - 안전장치 오류로 스캔을 세우지 않는다
                 log.warning("안전장치 확인 실패 %s: %s", item.code, e)
                 cand.guard = None
+
+        # ⑥ 거래량 3배↑ + 양봉 가산점 — 통과 종목의 순위 점수에만 더한다(필터·손절은 그대로)
+        if cand.ok and self.volume_bonus_points > 0 and self.volume_bonus_ratio > 0:
+            try:
+                vb = evaluate_volume_bonus(
+                    candle_rows,
+                    price,
+                    ratio=decision.volume_ratio if decision is not None else None,
+                    threshold=self.volume_bonus_ratio,
+                    points=self.volume_bonus_points,
+                    lookback=self.lookback,
+                    now=now,
+                )
+            except Exception as e:  # noqa: BLE001 - 가산점 오류로 스캔을 세우지 않는다
+                log.debug("거래량 3배↑ 양봉 가산점 계산 실패 %s: %s", item.code, e)
+                vb = None
+            if vb and vb.get("ok"):
+                cand.volume_bonus = float(vb.get("points") or 0.0)
+                cand.volume_bonus_reason = str(vb.get("reason") or "")
+                if cand.volume_bonus_reason:
+                    cand.reason = (cand.reason + " · " + cand.volume_bonus_reason) if cand.reason else cand.volume_bonus_reason
         return cand
 
     def scan(
@@ -642,8 +686,9 @@ class DemoMarket:
             rows.append({"open": round(open_, 2), "high": round(high, 2), "low": round(low, 2),
                          "close": round(close, 2), "volume": round(volume, 0)})
             price = nxt
-        # 마지막 봉 거래량은 오늘 봉 — 일부 종목은 급증(2배 이상)하도록 흔들어 둔다
-        rows[-1]["volume"] = round(base_volume * (0.5 + rnd() * 2.2), 0)
+        # 마지막 봉 거래량은 오늘 봉 — 일부 종목은 급증(2~4배)하도록 흔들어 둔다
+        # (거래량 3배↑ 양봉 가산점도 데모에서 확인할 수 있게 3배 이상이 몇 종목 나온다)
+        rows[-1]["volume"] = round(base_volume * (0.5 + rnd() * 3.5), 0)
         # 기준가가 있으면 '마지막 종가 = 그 가격'이 되도록 전체 경로를 맞춘다(표시가 현실과 가깝게)
         target = self.base_prices.get(symbol)
         if target and rows and rows[-1]["close"] > 0:
@@ -698,6 +743,9 @@ def build_scanner(settings, broker: Any = None, *, demo: bool = False,
         guards=guards if guards is not None else build_guards(settings, demo=demo),
         bonus_max=float(getattr(settings, "supply_bonus_points", 8.0) or 0.0)
         if bool(getattr(settings, "supply_filter_enabled", True)) else 0.0,
+        volume_bonus_points=float(getattr(settings, "volume_bonus_points", 6.0) or 0.0)
+        if bool(getattr(settings, "volume_bonus_enabled", True)) else 0.0,
+        volume_bonus_ratio=float(getattr(settings, "volume_bonus_ratio", 3.0) or 0.0),
         sleep=sleep,
     )
 

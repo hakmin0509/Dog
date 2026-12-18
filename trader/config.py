@@ -191,6 +191,11 @@ class Settings:
     watchlist: List[WatchItem] = field(default_factory=default_watchlist)
     scan_interval_seconds: float = 180.0  # 스캔 주기(초). 낮추면 신선하지만 호출이 늘어난다
     scan_request_interval: float = 0.15   # 종목 사이 rate-limit 간격(초)
+    # 스캐너 순위 가산점 — 거래량 3배↑ + 양봉이면 통과 종목 팩터 점수에 +6점.
+    # 진입 필터(추세·거래량 1.3배·팩터)와 손절 규칙은 건드리지 않는다.
+    volume_bonus_enabled: bool = True
+    volume_bonus_points: float = 6.0
+    volume_bonus_ratio: float = 3.0
 
     # ── 트레일링 스탑 · 본전 보호 ─────────────────────
     trailing: bool = True
@@ -277,6 +282,10 @@ class Settings:
                 )
         if self.scan_request_interval < 0.1:
             w.append("스캔 종목 간격이 0.1초 미만입니다. 토스 rate limit(429)에 걸릴 수 있습니다.")
+        if self.scanner_enabled and self.volume_bonus_enabled and self.volume_bonus_points <= 0:
+            w.append("거래량 3배↑ 양봉 가산점이 켜져 있는데 가산점이 0점입니다. 순위에 반영하지 않습니다.")
+        if self.scanner_enabled and self.volume_bonus_enabled and self.volume_bonus_ratio <= 0:
+            w.append("거래량 3배↑ 양봉 가산점 배수가 0 이하입니다. 3.0배 정도를 권합니다.")
         if self.buy_window_enabled:
             w_start = parse_hhmm(self.buy_window_start, -1)
             w_end = parse_hhmm(self.buy_window_end, -1)
@@ -335,6 +344,7 @@ class Settings:
                           f"({self.qlib_min_score:.0f}점 이상 · 모멘텀40·효율30·레인지30)"),
             ("집중 매수 시간대", self.buy_window_summary()),
             ("다종목 스캐너", self.scanner_summary()),
+            ("거래량 3배↑ 양봉 가산점", self.volume_bonus_summary()),
             ("수급 필터(①)", self.supply_summary()),
             ("공매도 회피(①)", f"{str(self.shorts_avoid_enabled).lower()} ({self.shorts_max_ratio:.0f}% 이상)"),
             ("DART 공시(②)", self.dart_summary()),
@@ -390,6 +400,13 @@ class Settings:
         return f"켜짐 · FOMC·미 CPI·고용·금통위 · {action}" + (" · 전날도 경고" if self.econ_prev_day else "")
 
     # ── 파생 값 (스캐너) ─────────────────────────────
+    def volume_bonus_summary(self) -> str:
+        """화면·로그 한 줄 — 거래량 3배↑ 양봉 스캐너 가산점 상태."""
+        if not self.volume_bonus_enabled:
+            return "꺼짐"
+        return (f"켜짐 · 거래량 {self.volume_bonus_ratio:.1f}배 이상 + 양봉(종가>시가)이면 "
+                f"팩터 점수에 +{self.volume_bonus_points:.0f}점 (스캐너 순위 전용)")
+
     def scanner_summary(self) -> str:
         """화면·로그 한 줄 — 스캐너 상태와 관심종목 요약."""
         if not self.scanner_enabled:
@@ -481,6 +498,9 @@ class Settings:
             watchlist=_watchlist(get("WATCHLIST")),
             scan_interval_seconds=max(0.0, _float(get("SCAN_INTERVAL_SECONDS"), 180.0)),
             scan_request_interval=max(0.05, _float(get("SCAN_REQUEST_INTERVAL"), 0.15)),
+            volume_bonus_enabled=_bool(get("VOLUME_BONUS_ENABLED"), True),
+            volume_bonus_points=max(0.0, _float(get("VOLUME_BONUS_POINTS"), 6.0)),
+            volume_bonus_ratio=max(0.0, _float(get("VOLUME_BONUS_RATIO"), 3.0)),
             trailing=_bool(get("TRAILING_STOP"), True),
             trailing_pct=abs(_float(get("TRAILING_PCT"), 1.2)),
             breakeven=_bool(get("BREAKEVEN_PROTECT"), True),

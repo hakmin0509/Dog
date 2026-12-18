@@ -99,9 +99,13 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
     print("   안전장치: "
           f"수급 {'켜짐' if s.supply_filter_enabled else '꺼짐'}(+{s.supply_bonus_points:.0f}점) · "
           f"공시 {'켜짐' if s.dart_filter_enabled else '꺼짐'}({guards_note})")
+    print("   순위 가산: "
+          f"수급 최대 +{s.supply_bonus_points:.0f}점 · "
+          f"거래량 3배↑ 양봉 {'켜짐' if s.volume_bonus_enabled else '꺼짐'}"
+          f"(+{s.volume_bonus_points:.0f}점, ×{s.volume_bonus_ratio:.1f})")
     line()
     print("   " + pad("순위", 5) + pad("종목", 22) + pad("현재가", 11, ">") + "  " +
-          pad("추세", 6) + pad("거래량", 8, ">") + "  " + pad("팩터+수급", 10, ">") + "  판정")
+          pad("추세", 6) + pad("거래량", 8, ">") + "  " + pad("팩터+가산", 10, ">") + "  판정")
     line()
     rank = 0
     for c in res.ranking:
@@ -110,6 +114,8 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
         pos = f"{rank}{mark}" if c.ok else "— "
         if c.ok:
             verdict = "1등 진입" if mark == "★" else "후보(2순위 이하)"
+            if c.volume_bonus:
+                verdict += " · 거래량 3배↑ 양봉"
         elif c.code == "price_over":
             verdict = "제외 — 1회 한도 초과"
         elif c.code == "error":
@@ -131,8 +137,8 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
             verdict = "제외 — " + ("·".join(bits) if bits else "필터")
         ratio = f"{c.volume_ratio:.2f}배" if c.volume_ratio is not None else "—"
         score = f"{c.factor_score:.0f}점" if c.factor_score is not None else "—"
-        if c.bonus:
-            score += f"+{c.bonus:.0f}"
+        if c.total_bonus:
+            score += f"+{c.total_bonus:.0f}"
         print("   " + pad(pos, 5) + pad(c.label, 22) + pad(fmt_won(c.price), 11, ">") + "  " +
               pad(c.trend_label, 6) + pad(ratio, 8, ">") + "  " + pad(score, 10, ">") + "  " + verdict)
     line()
@@ -140,12 +146,19 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
         w = res.winner
         qty = int(s.per_order_krw // w.price) if w.price > 0 else 0
         score = f"{w.factor_score:.0f}점" if w.factor_score is not None else "—"
+        parts = []
         if w.bonus:
-            score += f" +수급 {w.bonus:.1f}점 = {w.total_score:.1f}점"
+            parts.append(f"수급 {w.bonus:.1f}점")
+        if w.volume_bonus:
+            parts.append(f"거래량 3배↑ 양봉 {w.volume_bonus:.1f}점")
+        if parts:
+            score += " + " + " + ".join(parts) + f" = {w.total_score:.1f}점"
         print(f"   → 1등 {w.label} {fmt_won(w.price)} · 팩터 {score} · "
               f"1회 한도로 {qty}주까지 매수 가능")
         if w.decision is not None and w.decision.reason:
             print(f"     근거: {w.decision.reason}")
+        if w.volume_bonus:
+            print(f"     가산: {w.volume_bonus_label} — {w.volume_bonus_reason}")
         print("   → --run 으로 돌리면 이 종목으로 진입합니다. "
               "보유 중이면 스캔을 멈추고 그 종목의 익절·손절·트레일링만 관리합니다.")
     else:
@@ -522,12 +535,22 @@ def cmd_once(s: Settings, demo: bool = False) -> int:
         elif scan.get("winner"):
             w = scan["winner"]
             score = f"{w['factor_score']:.0f}점" if w.get("factor_score") is not None else "—"
+            if w.get("bonus") or w.get("volume_bonus"):
+                bits = []
+                if w.get("bonus"):
+                    bits.append(f"수급 +{float(w['bonus']):.1f}")
+                if w.get("volume_bonus"):
+                    bits.append(f"거래량 3배↑ 양봉 +{float(w['volume_bonus']):.0f}")
+                score += f" + 가산 {' · '.join(bits)} = {float(w.get('total_score') or 0):.1f}점"
             print(f"   다종목 스캔: 1등 {w['name']}({w['symbol']}) 팩터 {score} · "
                   f"통과 {scan.get('passed', 0)}/{scan.get('count', 0)}종목")
             for c in (scan.get("top") or [])[:3]:
                 s2 = f"{c['factor_score']:.0f}점" if c.get("factor_score") is not None else "—"
+                if c.get("bonus") or c.get("volume_bonus"):
+                    s2 += f"+{float(c.get('total_bonus') or 0):.0f}"
+                tag = (" · 거래량 3배↑ 양봉" if c.get("volume_bonus") else "")
                 print(f"      · {'★' if c['symbol'] == w['symbol'] else ' '} {c['name']}({c['symbol']}) "
-                      f"{fmt_won(c['price'])} 팩터 {s2} {'통과' if c['ok'] else '제외'}")
+                      f"{fmt_won(c['price'])} 팩터 {s2}{tag} {'통과' if c['ok'] else '제외'}")
         elif scan.get("error"):
             print(f"   다종목 스캔: 실패({scan['error']}) — 기존 종목으로 계속")
         else:
@@ -598,7 +621,10 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
     if engine.scanner is not None:
         print(f"   다종목 스캐너: 켜짐 · 관심종목 {len(engine.scanner.watchlist)}개 · "
               f"{s.scan_interval_seconds:.0f}초마다 다시 스캔 · 보유 중에는 스캔 안 함")
-        print(f"   → 지금 종목을 보지 않고, 필터를 통과한 종목 중 팩터 1등으로 진입합니다")
+        print(f"   → 지금 종목을 보지 않고, 필터를 통과한 종목 중 팩터+가산 1등으로 진입합니다")
+        if s.volume_bonus_enabled and s.volume_bonus_points > 0:
+            print(f"   → 거래량 {s.volume_bonus_ratio:.1f}배 이상 + 양봉이면 순위 점수에 "
+                  f"+{s.volume_bonus_points:.0f}점(거래량 3배↑ 양봉 가산점)")
     else:
         print(f"   {s.symbol_name}({s.symbol}) · {engine.rule.emoji} {engine.rule.label}")
     print(f"   1회 {fmt_won(s.per_order_krw)} · 하루 {fmt_won(s.daily_limit_krw)} · "
@@ -629,7 +655,8 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
                 if scan.get("enabled") and not scan.get("skipped") and scan.get("winner"):
                     w = scan["winner"]
                     if w.get("symbol") == snap.get("symbol"):
-                        print(f"        ↳ 스캔 1등 {w['name']}({w['symbol']}) · 통과 {scan.get('passed')}/{scan.get('count')}종목")
+                        extra = (f" · {w.get('volume_bonus_label')}" if w.get("volume_bonus") else "")
+                        print(f"        ↳ 스캔 1등 {w['name']}({w['symbol']}) · 통과 {scan.get('passed')}/{scan.get('count')}종목{extra}")
             if loops and i >= loops:
                 break
             time.sleep(s.poll_seconds)
