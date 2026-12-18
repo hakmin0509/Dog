@@ -299,14 +299,28 @@ class DisclosureClassifyTests(unittest.TestCase):
 
     def test_warn_keywords(self):
         self.assertEqual(classify("소송등의제기"), "warn")
-        self.assertEqual(classify("최대주주변경"), "warn")
+        self.assertEqual(classify("공급계약 해지"), "warn")
+        self.assertEqual(classify("채무불이행"), "warn")
+
+    def test_cb_repricing_and_owner_change_are_blocked(self):
+        # warn 에서 block 으로 승격 — CB 오버행·지배구조 리스크는 자동 매수하지 않는다
+        for name in ("전환가액의조정", "전환가액의조정 (제6회차)", "전환가액 조정",
+                     "전환주식의전환가액조정 (전환우선주)",
+                     "최대주주변경", "최대주주 변경",
+                     "최대주주변경을수반하는주식양수도계약체결"):
+            self.assertEqual(classify(name), "block", name)
+
+    def test_routine_major_shareholder_holding_report_is_not_blocked(self):
+        # '최대주주등소유주식변동신고서'(단순 지분 변동 신고)는 루틴 공시 — 막지 않는다
+        self.assertEqual(classify("최대주주등소유주식변동신고서"), "ok")
 
     def test_normal_report(self):
         self.assertEqual(classify("분기보고서 (2026.09)"), "ok")
 
     def test_keyword_list_has_cb_and_rights(self):
         keys = " ".join(k for k, _ in BLOCK_KEYWORDS)
-        for word in ("유상증자", "전환사채", "신주인수권부사채", "불성실공시", "관리종목", "거래정지"):
+        for word in ("유상증자", "전환사채", "신주인수권부사채", "불성실공시", "관리종목", "거래정지",
+                     "전환가액", "최대주주변경"):
             self.assertIn(word, keys)
 
 

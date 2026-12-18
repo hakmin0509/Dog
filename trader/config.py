@@ -78,7 +78,7 @@ def _float(value: Optional[str], default: float) -> float:
 def _watchlist(value: Optional[str]) -> List[WatchItem]:
     """WATCHLIST 값 → 관심종목 목록.
 
-    · 값이 없으면(None) 기본 관심종목 50개를 쓴다.
+    · 값이 없으면(None) 기본 관심종목 52개를 쓴다.
     · 값이 있으면 **그 값만** 신뢰한다 — `WATCHLIST=` 처럼 비워 두면 목록이 비고,
       스캐너는 TOSS_SYMBOL 한 종목만 보는 예전 방식으로 돌아간다(끄는 방법).
     """

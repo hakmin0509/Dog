@@ -110,7 +110,7 @@ def make_settings(**kw) -> Settings:
 class WatchlistTests(unittest.TestCase):
     def test_default_watchlist_shape(self):
         items = default_watchlist()
-        self.assertEqual(len(items), 50, "기본 관심종목은 50종목이다")
+        self.assertEqual(len(items), 52, "기본 관심종목은 52종목이다")
         codes = [it.code for it in items]
         self.assertEqual(len(codes), len(set(codes)), "종목코드가 중복되면 안 된다")
         for code in codes:
@@ -147,15 +147,15 @@ class WatchlistTests(unittest.TestCase):
         self.assertEqual(parse_watchlist(text), items)
 
 
-# ── 50종목 확대 검증 ───────────────────────────────────
+# ── 52종목 검증 ────────────────────────────────────────
 class ExpandedWatchlistTests(unittest.TestCase):
-    """기본 관심종목 50종목 — 가격대·섹터·가격표·데모 시세·스캔까지 한 번에 검증한다."""
+    """기본 관심종목 52종목 — 가격대·섹터·가격표·데모 시세·스캔까지 한 번에 검증한다."""
 
     # 종목코드 → 섹터. 종목을 바꾸면 여기도 같이 고친다(섹터가 빈 종목은 테스트가 잡는다).
     SECTORS = {
         "001440": "전력·전선", "015760": "전력", "051600": "전력", "034020": "원전·발전",
         "010140": "조선", "082740": "조선", "071970": "조선",
-        "003570": "방산",
+        "003570": "방산", "082920": "방산", "327260": "방산",
         "403870": "반도체", "067310": "반도체", "036540": "반도체", "005290": "반도체", "183300": "반도체",
         "020150": "2차전지", "005070": "2차전지", "137400": "2차전지",
         "316140": "금융", "175330": "금융", "024110": "금융", "323410": "금융",
@@ -176,9 +176,9 @@ class ExpandedWatchlistTests(unittest.TestCase):
         self.items = default_watchlist()
         self.codes = [it.code for it in self.items]
 
-    def test_exactly_fifty_unique_codes(self):
-        self.assertEqual(len(self.items), 50)
-        self.assertEqual(len(set(self.codes)), 50, "종목코드는 서로 달라야 한다")
+    def test_exactly_fifty_two_unique_codes(self):
+        self.assertEqual(len(self.items), 52)
+        self.assertEqual(len(set(self.codes)), 52, "종목코드는 서로 달라야 한다")
 
     def test_every_code_has_a_sector(self):
         missing = [c for c in self.codes if not self.SECTORS.get(c)]
@@ -214,39 +214,39 @@ class ExpandedWatchlistTests(unittest.TestCase):
             self.assertAlmostEqual(market.price(it.code), DEFAULT_PRICES[it.code], delta=1.0,
                                    msg=f"{it.label} 데모 마지막 종가가 기준가와 다르다")
 
-    def test_scan_covers_all_fifty(self):
+    def test_scan_covers_all_fifty_two(self):
         market = DemoMarket(base_prices=dict(DEFAULT_PRICES))
         scanner = Scanner(self.items, quote=market.price, candles=market.candles,
                           request_interval=0.15, request_sleep=False, now=lambda: AT_CLOSE)
         res = scanner.scan(50_000, now=AT_CLOSE)
-        self.assertEqual(len(res.candidates), 50)
+        self.assertEqual(len(res.candidates), 52)
         self.assertEqual({c.symbol for c in res.candidates}, set(self.codes))
         self.assertTrue(all(c.price > 0 for c in res.candidates), "모든 종목의 현재가가 채워져야 한다")
-        self.assertTrue(all(c.affordable for c in res.candidates), "50종목 모두 1주 살 수 있는 가격대")
-        self.assertEqual(len(res.ranking), 50)
+        self.assertTrue(all(c.affordable for c in res.candidates), "52종목 모두 1주 살 수 있는 가격대")
+        self.assertEqual(len(res.ranking), 52)
         if res.winner is not None:
             self.assertLessEqual(res.winner.price, 50_000)
 
-    def test_fifty_rounds_take_about_7_5_seconds(self):
+    def test_fifty_two_rounds_take_about_7_8_seconds(self):
         market = DemoMarket(base_prices=dict(DEFAULT_PRICES))
         scanner = Scanner(self.items, quote=market.price, candles=market.candles,
                           request_interval=0.15, request_sleep=False, now=lambda: AT_CLOSE)
         scanner.scan(50_000, now=AT_CLOSE)
-        # 50종목 × 0.15초 = 7.35초(첫 종목은 쉬지 않는다) — 429 안전 여유 계산의 근거
-        self.assertEqual(scanner.calls, 50)
-        self.assertAlmostEqual(len(self.items) * 0.15, 7.5, places=2)
+        # 52종목 × 0.15초 = 7.65초(첫 종목은 쉬지 않는다) — 429 안전 여유 계산의 근거
+        self.assertEqual(scanner.calls, 52)
+        self.assertAlmostEqual(len(self.items) * 0.15, 7.8, places=2)
 
-    def test_default_scan_interval_is_safe_for_fifty(self):
+    def test_default_scan_interval_is_safe_for_fifty_two(self):
         with patch.dict("os.environ", {}, clear=True):
             s = Settings.load(Path(tempfile.mkdtemp()) / "none.env")
-        self.assertEqual(len(s.watchlist), 50)
+        self.assertEqual(len(s.watchlist), 52)
         self.assertGreaterEqual(s.scan_interval_seconds, 180.0,
-                                "50종목 한 바퀴(약 7.5초) 대비 주기가 너무 짧으면 429에 걸린다")
+                                "52종목 한 바퀴(약 7.8초) 대비 주기가 너무 짧으면 429에 걸린다")
         self.assertLess(len(s.watchlist) * s.scan_request_interval, s.scan_interval_seconds * 0.5,
                         "한 바퀴가 주기의 절반을 넘으면 쉬는 시간 없이 계속 호출한다")
         self.assertEqual([w for w in s.validate() if "한 바퀴" in w], [], "기본 설정은 경고가 없어야 한다")
 
-    def test_short_interval_warns_with_fifty(self):
+    def test_short_interval_warns_with_fifty_two(self):
         env = Path(tempfile.mkdtemp()) / ".env"
         env.write_text("SCANNER_ENABLED=true\nSCAN_INTERVAL_SECONDS=10\n", encoding="utf-8")
         with patch.dict("os.environ", {}, clear=True):

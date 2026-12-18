@@ -652,7 +652,7 @@
               </div>
 
               <div class="switchrow">
-                <div><div class="t">② DART 악재 공시 회피 <span class="badge acc" style="font-size:9px">유상증자·CB·불성실</span></div><div class="d">유상증자·전환사채(CB)·BW·불성실공시·관리종목·거래정지 공시가 있으면 진입 제외</div></div>
+                <div><div class="t">② DART 악재 공시 회피 <span class="badge acc" style="font-size:9px">유상증자·CB·불성실</span></div><div class="d">유상증자·전환사채(CB)·BW·최대주주 변경·전환가액 조정·불성실공시·관리종목·거래정지 공시가 있으면 진입 제외</div></div>
                 <label class="sw"><input type="checkbox" id="f-dart" aria-label="DART 공시 필터"><span></span></label>
               </div>
               <div class="field" id="dartWrap">
@@ -684,7 +684,7 @@
 
             <div class="card">
               <h2><span class="n">H</span>다종목 스캐너 <span class="right" id="scanMeta">—</span></h2>
-              <p class="lead" style="margin-bottom:10px">한 종목만 보지 않고 관심종목 <b>기본 50종목</b>(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 15개 섹터, 2026-12-14 종가 기준 5만 원 이하)을 훑어, 아래 세 필터를 통과한 종목 중 <b>qlib 팩터 1등</b>으로 진입합니다. <b>보유 중이면 스캔하지 않습니다</b> — 그 종목의 익절·손절·트레일링이 우선입니다.</p>
+              <p class="lead" style="margin-bottom:10px">한 종목만 보지 않고 관심종목 <b>기본 52종목</b>(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 15개 섹터, 5만 원 이하)을 훑어, 아래 세 필터를 통과한 종목 중 <b>qlib 팩터 1등</b>으로 진입합니다. <b>보유 중이면 스캔하지 않습니다</b> — 그 종목의 익절·손절·트레일링이 우선입니다.</p>
 
               <div class="switchrow" style="padding-top:0">
                 <div><div class="t">다종목 스캐너 <span class="mono" style="font-size:10px;color:var(--sub)">SCANNER_ENABLED</span></div><div class="d" id="scanDesc">끄면 <b id="scanFixed">대한전선</b> 한 종목만 봅니다</div></div>
@@ -695,7 +695,7 @@
                 <label for="f-watch">관심종목 <span class="v" id="watchCount">—</span></label>
                 <div class="inp"><input id="f-watch" type="text" autocomplete="off" spellcheck="false" placeholder="001440:대한전선,015760:한국전력" aria-label="관심종목"></div>
                 <div class="chips" id="watchChips"></div>
-                <p class="note">종목코드:종목명 을 콤마로 구분합니다(기본 50종목). 순위표는 상위 12개만 그리고, 나머지는 표 아래 <b>전체 50종목 요약</b>으로 보여 줍니다. 1회 주문 한도(<b id="scanLimit">—</b>)로 <b>1주라도 살 수 있는 종목만</b> 후보가 됩니다.</p>
+                <p class="note">종목코드:종목명 을 콤마로 구분합니다(기본 52종목). 순위표는 상위 12개만 그리고, 나머지는 표 아래 <b>전체 52종목 요약</b>으로 보여 줍니다. 1회 주문 한도(<b id="scanLimit">—</b>)로 <b>1주라도 살 수 있는 종목만</b> 후보가 됩니다.</p>
               </div>
 
               <div class="tw">
@@ -1069,7 +1069,7 @@ var SYMBOLS = [
 ];
 var FEE_BPS = 1.5, TAX_BPS = 15, SLIP_BPS = 5;
 
-/* 다종목 스캐너 기본 관심종목 50종목 — 2026-12-14 종가 기준, 1회 5만 원으로 1주 이상 살 수 있는
+/* 다종목 스캐너 기본 관심종목 52종목 — 50종목은 2026-12-14 종가, 방산 비츠로셀·RF머트리얼즈는 2026-12-18 종가 기준, 1회 5만 원으로 1주 이상 살 수 있는
    유동성 종목(전력·조선·방산·반도체·2차전지·금융·통신·건설·해운·항공·IT·엔터·바이오 등 15개 섹터).
    base 는 표시용 기준가(가상 시세의 마지막 종가)입니다. 파이썬 엔진의 trader/scanner.py DEFAULT_WATCHLIST 와
    같은 목록·같은 종가를 씁니다 — 한쪽을 고치면 다른 쪽도 함께 고치세요. */
@@ -1082,6 +1082,8 @@ var WATCH_DEFAULT = [
   {code:'082740', name:'한화엔진', base:28600},
   {code:'071970', name:'HD현대마린엔진', base:39600},
   {code:'003570', name:'SNT다이내믹스', base:31150},
+  {code:'082920', name:'비츠로셀', base:23900},
+  {code:'327260', name:'RF머트리얼즈', base:35900},
   {code:'403870', name:'HPSP', base:40700},
   {code:'067310', name:'하나마이크론', base:22300},
   {code:'036540', name:'SFA반도체', base:8210},
@@ -1975,7 +1977,7 @@ function scanData(){
   return { items: items, rows: passed.concat(rest), passed: passed, winner: passed.length ? passed[0] : null, tally: scanTally(rows) };
 }
 
-/* 50종목 전체 요약 — 통과·탈락 사유별 개수(탈락 사유는 서로 겹칠 수 있다) */
+/* 52종목 전체 요약 — 통과·탈락 사유별 개수(탈락 사유는 서로 겹칠 수 있다) */
 function scanTally(rows){
   var t = { total: rows.length, pass: 0, over: 0, trend: 0, volume: 0, factor: 0, news: 0, shortage: 0 };
   rows.forEach(function(r){
@@ -2064,7 +2066,7 @@ function renderScan(){
   $('scanFixed').textContent = S.name || '고정 종목';
 
   $('watchChips').innerHTML =
-    '<button type="button" data-v="default" aria-pressed="' + (S.watchlist === watchDefaultText() ? 'true' : 'false') + '">기본 50종목</button>' +
+    '<button type="button" data-v="default" aria-pressed="' + (S.watchlist === watchDefaultText() ? 'true' : 'false') + '">기본 52종목</button>' +
     '<button type="button" data-v="clear" aria-pressed="false">비우기</button>';
 
   $('scanMeta').textContent = on
@@ -2141,7 +2143,7 @@ function renderGuards(){
     var items = [
       { ok: S.supplyFilter, t: '① 수급 가산점', d: S.supplyFilter ? ('외국인·기관 5일 순매수 → 팩터 점수 최대 +' + S.supplyBonus + '점 · 거래정지 종목 제외') : '꺼짐 — 수급을 순위에 넣지 않습니다' },
       { ok: S.shortsAvoid, t: '① 공매도 경고 회피', d: S.shortsAvoid ? ('기준 ' + S.shortsMax + '% 이상 제외 · 직접 지정 ' + shorts + '종목') : '꺼짐' },
-      { ok: S.dartFilter, t: '② DART 악재 공시', d: S.dartFilter ? ('유상증자·CB·BW·불성실공시·관리종목·거래정지 → 진입 제외 · 차단 ' + blocks + '종목') : '꺼짐' },
+      { ok: S.dartFilter, t: '② DART 악재 공시', d: S.dartFilter ? ('유상증자·CB·BW·최대주주 변경·전환가액 조정·불성실공시·관리종목·거래정지 → 진입 제외 · 차단 ' + blocks + '종목') : '꺼짐' },
       { ok: S.econFilter && !econ.caution, t: '③ 경제캘린더', d: S.econFilter ? econ.reason : '꺼짐' }
     ];
     $('dGuard').innerHTML = items.map(function(x){
@@ -3133,7 +3135,7 @@ function bind(){
     var b = e.target.closest('button'); if (!b) return;
     S.watchlist = b.dataset.v === 'default' ? watchDefaultText() : '';
     save(); renderDash(); renderStrategy(); renderEnv();
-    toast(b.dataset.v === 'default' ? '기본 관심종목 50개로 되돌렸습니다' : '관심종목을 비웠습니다 — 스캐너가 꺼집니다');
+    toast(b.dataset.v === 'default' ? '기본 관심종목 52개로 되돌렸습니다' : '관심종목을 비웠습니다 — 스캐너가 꺼집니다');
   });
 
   // 기간 · 섀도 전략
