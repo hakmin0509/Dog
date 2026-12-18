@@ -55,6 +55,22 @@
 > 서로 당기기 때문입니다. 진입이 너무 없으면 `QLIB_MIN_SCORE` 를 50으로, `VOLUME_SURGE_RATIO` 를 1.2로
 > 낮추거나 필터 하나를 끄세요. `[03 섀도 계좌 → 진입 필터 효과]` 가 켬/끔을 나란히 보여 줍니다.
 
+### 집중 매수 시간대 — 09:05~10:30 에만 신규 진입 (기본 켜짐)
+
+장 초반 09:00~09:05 의 출렁임을 피하고, 거래가 활발한 **09:05~10:30(KST)** 사이에만 **신규 매수(진입)** 를
+실행합니다. `[02 전략 설계 → G 진입 필터]` 에서 켜고 끄거나 시작·끝 시간을 바꿀 수 있습니다.
+
+| 항목 | 환경변수 | 기본값 | 규칙 |
+|---|---|---|---|
+| 집중 매수 시간대 | `BUY_WINDOW_ENABLED` | `true` | 신규 매수만 이 시간대에 허용 |
+| 시작·끝 | `BUY_WINDOW_START` · `BUY_WINDOW_END` | `09:05` · `10:30` | `HH:MM`, 분 단위 포함 — 09:05:00 ~ 10:30:59 허용, 10:31:00 차단 |
+
+- **신규 매수(진입)에만** 적용됩니다. 10:30 이후에도 이미 보유 중인 종목의 **손절 · 본전 보호 · +3% 절반 익절 ·
+  트레일링 스탑 · 장 마감 전 정리**는 그대로 돕니다(청산은 시간대보다 먼저 판단합니다).
+- 시간대 밖에서 보류되면 상태·일지에 `FILTER` · `code: time_fail` · “집중 매수 시간대 대기”로 이유가 남습니다.
+- 장중 내내 신규 매수를 허용하려면 `BUY_WINDOW_ENABLED=false`.
+- 오프라인 시연(`--demo`)과 테스트는 시간대 필터를 건너뜁니다(`cycle(force=True)`).
+
 ### 다종목 스캐너 — 한 종목이 아니라 '오늘 제일 나은 종목'
 
 `[02 전략 설계 → H]` 와 `[01 대시보드 → 다종목 후보 순위]` 에서 켜고 끕니다(`SCANNER_ENABLED`).
@@ -217,6 +233,7 @@ AWS Lightsail/EC2: 인스턴스(Ubuntu 22.04, 1GB) → **고정 IP 연결 후 �
 | 상승 추세 필터 | 20일선 > 60일선 위 | 역배열·하락 구간 신규 진입 차단 |
 | 거래량 급증 필터 | 20일 평균 × 1.3 | 거래량 없는 가짜 돌파 차단 |
 | qlib 팩터 점수 | 55점 이상 | 모멘텀·효율·레인지 점수 미달이면 진입 차단 |
+| 집중 매수 시간대 | 09:05~10:30 (신규 진입만) | 시간대 밖에는 신규 매수 보류(`FILTER`·`time_fail`). 손절·익절·트레일링·장 마감 청산은 장중 내내 |
 | 다종목 스캐너 | 관심종목 52개 · 180초 | 1주 살 수 있는 종목 중 팩터 1등으로만 진입, 보유 중에는 스캔 중지 |
 | ① 수급 가산점 | 외국인·기관 5일 · 최대 +8점 | 순매수 종목을 순위에서 올림(막지는 않음) |
 | ① 거래정지 제외 | `tradableStatus` | 거래정지·투자경고 종목은 후보에서 제외 |
@@ -232,7 +249,7 @@ AWS Lightsail/EC2: 인스턴스(Ubuntu 22.04, 1GB) → **고정 IP 연결 후 �
 | 주문 방식 | marketable LIMIT | 매수 현재가 +0.2% / 매도 −0.2% |
 
 모든 차단·청산은 `trader/state/journal.jsonl` 과 `status.json` 에 남습니다.
-`python -m unittest discover -s trader/tests -t .` 로 **196개 테스트**가 이 장치들을 검증합니다.
+`python -m unittest discover -s trader/tests -t .` 로 **218개 테스트**가 이 장치들을 검증합니다.
 
 ---
 
@@ -258,7 +275,7 @@ Dog/
 │  ├─ bot.py               #   --check / --plan / --scan / --guards / --backtest / --run / --once / --status / --reset / --demo
 │  ├─ engine.py            #   시세 → 다종목 스캔 → 리스크·안전장치 게이트 → 주문 → 기록
 │  ├─ scanner.py           #   다종목 스캐너 — 관심종목 순위표·1등 선택·데모 시세
-│  ├─ filters.py           #   진입 필터 3종 (추세·거래량·qlib 팩터)
+│  ├─ filters.py           #   진입 필터 3종 (추세·거래량·qlib 팩터) · 집중 매수 시간대(09:05~10:30)
 │  ├─ guards.py            #   안전장치 묶음 — 수급·공시·경제캘린더를 한 판단으로
 │  ├─ supply.py            #   ① 수급(네이버 금융) · 거래상태 · 공매도 주의 목록
 │  ├─ disclosure.py        #   ② DART 악재 공시 (OpenDART + 수동 목록)
@@ -270,7 +287,7 @@ Dog/
 │  ├─ server.py            #   로컬 상태판(읽기 전용)
 │  ├─ config.py            #   .env 로딩·안전 기본값
 │  ├─ Dockerfile · docker-compose.yml · .env.example
-│  └─ tests/               #   196개 테스트 (test_core · test_filters · test_scanner · test_guards)
+│  └─ tests/               #   218개 테스트 (test_core · test_filters · test_scanner · test_guards · test_buy_window)
 └─ reference-vibe-trading/ # HKUDS/Vibe-Trading 원본 (MIT, 참고용 보존)
 ```
 

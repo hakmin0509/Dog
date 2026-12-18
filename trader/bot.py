@@ -443,12 +443,18 @@ def cmd_backtest(s: Settings, days: int = 20, base_override: Optional[int] = Non
 def cmd_signal(s: Settings, base_override: Optional[int] = None) -> int:
     """지금 이 종목이 필터를 통과하는 자리인가 — 진입 전에 눈으로 확인하는 명령."""
     try:
-        from .filters import filter_settings, MarketFilter
+        from .filters import MarketFilter, evaluate_entry_window, filter_settings
     except ImportError:  # pragma: no cover
-        from filters import filter_settings, MarketFilter
+        from filters import MarketFilter, evaluate_entry_window, filter_settings
 
     head(f"지금 들어가도 되는 자리인가 — {s.symbol_name}({s.symbol})")
     fs = filter_settings(s)
+    win = evaluate_entry_window(now_kst(), enabled=s.buy_window_enabled,
+                                start=s.buy_window_start, end=s.buy_window_end)
+    print(f"   집중 매수 시간대: {'켜짐' if s.buy_window_enabled else '꺼짐'} "
+          f"({s.buy_window_start}~{s.buy_window_end}, 신규 매수만) — {win.label()}")
+    if win.blocked:
+        print(f"     {win.reason}")
     print(f"   상승 추세 필터 : {'켜짐' if fs['trend_enabled'] else '꺼짐'} "
           f"({fs['ma_short']}일 > {fs['ma_mid']}일, {fs['ma_long']}일선)")
     print(f"   거래량 급증 필터: {'켜짐' if fs['volume_enabled'] else '꺼짐'} "
@@ -529,6 +535,11 @@ def cmd_once(s: Settings, demo: bool = False) -> int:
     flt = snap.get("filters") or {}
     if flt:
         print(f"   진입 필터: {flt.get('label', '—')} — {flt.get('reason', '')}")
+    win = snap.get("entry_window") or {}
+    if win:
+        print(f"   집중 매수 시간대: {'켜짐' if win.get('enabled') else '꺼짐'} "
+              f"{win.get('start')}~{win.get('end')} · 지금 {win.get('now')} — {win.get('reason')}"
+              + (" (데모는 건너뜀)" if demo else ""))
     gd = snap.get("guards") or {}
     if gd.get("enabled"):
         econ = gd.get("econ") or {}

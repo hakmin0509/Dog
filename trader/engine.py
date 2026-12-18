@@ -19,12 +19,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 try:  # 패키지 실행과 단독 실행을 모두 지원
-    from .filters import FilterDecision, MarketFilter, filter_settings
+    from .filters import (
+        FilterDecision,
+        MarketFilter,
+        evaluate_entry_window,
+        filter_settings,
+    )
     from .guards import GuardDecision, build_guards
     from .risk import Limits, RiskManager, now_kst
     from .strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 except ImportError:  # pragma: no cover - 단독 실행 경로
-    from filters import FilterDecision, MarketFilter, filter_settings
+    from filters import (
+        FilterDecision,
+        MarketFilter,
+        evaluate_entry_window,
+        filter_settings,
+    )
     from guards import GuardDecision, build_guards
     from risk import Limits, RiskManager, now_kst
     from strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
@@ -317,6 +327,13 @@ class Engine:
         self.filter_blocks: int = 0          # 오늘 필터로 막힌 사이클 수
         self._filter_logged: set = set()
 
+        # ── 집중 매수 시간대 (신규 진입 전용) ──────────────
+        # 시간대 밖이면 신규 매수만 보류한다. 청산(손절·본전·분할 익절·트레일링·장 마감)은
+        # 이 게이트보다 먼저 처리되므로 장중 내내 그대로 돈다.
+        self.buy_window_enabled = bool(getattr(settings, "buy_window_enabled", True))
+        self.buy_window_start = str(getattr(settings, "buy_window_start", "09:05") or "09:05")
+        self.buy_window_end = str(getattr(settings, "buy_window_end", "10:30") or "10:30")
+
         # ── 다종목 스캐너 (관심종목 → 팩터 1등 종목) ──────
         self.scanner = scanner
         self.last_scan = None                # 마지막 ScanResult
@@ -470,7 +487,7 @@ class Engine:
         except OSError:
             pass
 
-    def snapshot(self, price: float) -> Dict[str, Any]:
+    def snapshot(self, price: float, now: Optional[datetime] = None) -> Dict[str, Any]:
         pos = self.broker.position()
         equity = self.broker.equity(price)
         return {
@@ -492,11 +509,30 @@ class Engine:
             "filled_levels": self.filled_levels,
             "filters": self.filter_decision.as_dict() if self.filter_decision else self.filter_state(),
             "filter_blocks": self.filter_blocks,
+            "entry_window": self.window_state(now),
             "guards": self.guard_state(),
             "size_factor": round(float(self.size_factor or 1.0), 2),
             "scanner": self.scan_state(),
             "risk": self.risk.status(),
             "api": {"min_interval": self.s.min_request_interval},
+        }
+
+    def window_state(self, now: Optional[datetime] = None) -> Dict[str, Any]:
+        """status.json 에 실을 집중 매수 시간대 상태 — 지금 신규 매수가 되는 시간인지까지."""
+        now = now or now_kst()
+        d = evaluate_entry_window(now, enabled=self.buy_window_enabled,
+                                  start=self.buy_window_start, end=self.buy_window_end)
+        return {
+            "enabled": bool(d.window_enabled),
+            "start": d.window_start,
+            "end": d.window_end,
+            "now": f"{now.hour:02d}:{now.minute:02d}",
+            "active": bool(d.ok),
+            "ok": d.ok,
+            "code": d.code,
+            "label": d.label(),
+            "reason": d.reason,
+            "scope": "신규 매수(진입)만 제한 · 보유 청산은 장중 내내",
         }
 
     def filter_state(self) -> Dict[str, Any]:
@@ -518,8 +554,8 @@ class Engine:
             "ma_long": f.ma_long,
         }
 
-    def write_status(self, price: float) -> Dict[str, Any]:
-        snap = self.snapshot(price)
+    def write_status(self, price: float, now: Optional[datetime] = None) -> Dict[str, Any]:
+        snap = self.snapshot(price, now=now)
         try:
             (self.state_dir / "status.json").write_text(
                 json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -529,7 +565,7 @@ class Engine:
         return snap
 
     # ── 하루 준비 ────────────────────────────────────
-    def prepare_day(self, quote: Quote) -> None:
+    def prepare_day(self, quote: Quote, now: Optional[datetime] = None) -> None:
         # 스캐너가 고른 종목이면 BASE_PRICE(다른 종목용 값)를 쓰지 않고 그 종목의 당일 시가를 기준으로 삼는다
         base_from_settings = None if self.scanned_symbol else self.s.base_price
         base = float(base_from_settings or quote.day_open or quote.price)
@@ -544,15 +580,16 @@ class Engine:
             daily_limit_krw=self.s.daily_limit_krw,
         )
         self.filled_levels = []
-        self.day = now_kst().strftime("%Y-%m-%d")
+        self.day = (now or now_kst()).strftime("%Y-%m-%d")
         self.filter_blocks = 0
         self.guard_blocks = 0
         self._filter_logged.clear()
         self._guard_logged.clear()
 
     # ── 한 사이클 ────────────────────────────────────
-    def cycle(self, force: bool = False) -> Dict[str, Any]:
-        now = now_kst()
+    def cycle(self, force: bool = False, now: Optional[datetime] = None) -> Dict[str, Any]:
+        """한 사이클 — force=True 는 장 시간·집중 매수 시간대를 건너뛴다(데모·테스트)."""
+        now = now or now_kst()
         # 다종목 스캔 — 보유가 없고 장중일 때만. 1등 종목이 지금 종목과 다르면 갈아탄다.
         # (장이 닫혀 있으면 50종목 × 시세·일봉을 받을 이유가 없다 — 호출만 낭비된다)
         if self.scanner is not None and not self.risk.halted and \
@@ -565,13 +602,13 @@ class Engine:
             return {"skipped": "시세 없음"}
 
         equity = self.broker.equity(price)
-        self.risk.roll_day(equity)
+        self.risk.roll_day(equity, day=now.strftime("%Y-%m-%d"))
         if self.plan is None or self.day != now.strftime("%Y-%m-%d"):
-            self.prepare_day(q)
+            self.prepare_day(q, now)
 
         # 시장 시간
         if self.s.market_hours_only and not force and not is_market_open(now):
-            self.write_status(price)
+            self.write_status(price, now)
             return {"skipped": "장 마감", "price": price}
 
         # 리스크 관찰 — 급락/트레일링/본전
@@ -590,11 +627,11 @@ class Engine:
                     self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": pos["qty"],
                                     "reason": "킬스위치 청산"})
 
-        # 청산 판단
+        # 청산 판단 — 집중 매수 시간대와 무관하게 장중 내내 돈다
         if pos["qty"] > 0 and not self.risk.halted:
             held = 0.0
             if self.entry_time:
-                held = (now_kst() - self.entry_time).total_seconds() / 60
+                held = (now - self.entry_time).total_seconds() / 60
             reason = None
             partial_attempted = False
             if "TRAIL" in events:
@@ -629,63 +666,81 @@ class Engine:
                                         "reason": label, "pnl": pnl})
                     pos = self.broker.position()
 
-        # 진입 판단
+        # 진입 판단 — 집중 매수 시간대(기본 09:05~10:30) 밖이면 '신규 매수'만 보류한다.
+        # (force=True 인 데모·테스트에서는 건너뛴다)
+        window_block: Optional[FilterDecision] = None
+        if not self.risk.halted and self.plan and not force:
+            wd = evaluate_entry_window(now, enabled=self.buy_window_enabled,
+                                       start=self.buy_window_start, end=self.buy_window_end)
+            if wd.blocked:
+                window_block = wd
         if not self.risk.halted and self.plan:
-            for level in self.plan.levels:
-                if level.skipped or level.n in self.filled_levels:
-                    continue
-                if price > level.price:
-                    continue
-                # 사다리에 닿았다 — 사기 전에 '추세·거래량'을 한 번만 확인한다
-                gate = self._entry_gate(price, now)
-                if gate is not None and gate.blocked:
-                    self.filter_blocks += 1
-                    actions.append({"action": "FILTER", "level": level.n, "reason": gate.reason,
-                                    "code": gate.code, "detail": gate.as_dict()})
-                    key = (self.day, gate.code)
-                    if key not in self._filter_logged:
-                        self._filter_logged.add(key)
-                        self.log_trade({"side": "FILTER", "price": price, "qty": 0,
-                                        "reason": f"진입 차단 — {gate.reason}", "code": gate.code})
-                    break
-                # ② 안전장치 — 공시·거래정지·공매도면 사지 않고, 오늘 변동성 주의면 비중을 줄인다
-                guard = self._guard_gate(price, now)
-                if guard is not None and guard.blocked:
-                    self.guard_blocks += 1
-                    actions.append({"action": "GUARD", "level": level.n, "code": guard.code,
-                                    "reason": guard.reason, "detail": guard.as_dict()})
-                    key = (self.day, guard.code)
-                    if key not in self._guard_logged:
-                        self._guard_logged.add(key)
-                        self.log_trade({"side": "GUARD", "price": price, "qty": 0,
-                                        "reason": f"안전장치 차단 — {guard.reason}", "code": guard.code})
-                    break
-                # 사다리는 위에서 아래로 — 이미 지나간 칸은 건너뛰지 않고 한 칸씩만
-                ok, why = self.risk.check_order("BUY", level.price, level.qty, current_price=price, level=level.n)
-                if not ok:
-                    actions.append({"action": "BLOCK", "level": level.n, "reason": why})
-                    if "급락" in why or "킬" in why:
+            if window_block is not None:
+                self.filter_blocks += 1
+                self.filter_decision = window_block
+                actions.append({"action": "FILTER", "code": window_block.code, "reason": window_block.reason,
+                                "detail": window_block.as_dict()})
+                key = (self.day, window_block.code)
+                if key not in self._filter_logged:
+                    self._filter_logged.add(key)
+                    self.log_trade({"side": "FILTER", "price": price, "qty": 0,
+                                    "reason": f"진입 차단 — {window_block.reason}", "code": window_block.code})
+            else:
+                for level in self.plan.levels:
+                    if level.skipped or level.n in self.filled_levels:
+                        continue
+                    if price > level.price:
+                        continue
+                    # 사다리에 닿았다 — 사기 전에 '추세·거래량'을 한 번만 확인한다
+                    gate = self._entry_gate(price, now)
+                    if gate is not None and gate.blocked:
+                        self.filter_blocks += 1
+                        actions.append({"action": "FILTER", "level": level.n, "reason": gate.reason,
+                                        "code": gate.code, "detail": gate.as_dict()})
+                        key = (self.day, gate.code)
+                        if key not in self._filter_logged:
+                            self._filter_logged.add(key)
+                            self.log_trade({"side": "FILTER", "price": price, "qty": 0,
+                                            "reason": f"진입 차단 — {gate.reason}", "code": gate.code})
                         break
-                    continue
-                qty = int(level.qty)
-                factor = float(getattr(guard, "size_factor", 1.0) or 1.0) if guard is not None else 1.0
-                if factor < 1.0 and qty > 1:
-                    qty = max(1, int(round(qty * factor)))
-                note = "" if qty == int(level.qty) else f" · 변동성 주의로 {factor * 100:.0f}% 축소"
-                res = self.broker.buy(level.price, qty, f"L{level.n}")
-                if res.get("ok"):
-                    self.risk.note_order("BUY", res["filled_price"], qty, level.n)
-                    self.filled_levels.append(level.n)
-                    if self.entry_time is None:
-                        self.entry_time = now_kst()
-                    actions.append({"action": "BUY", "level": level.n, "price": res["filled_price"], "qty": qty})
-                    self.log_trade({"side": "BUY", "price": res["filled_price"], "qty": qty,
-                                    "level": level.n, "reason": f"{level.n}차 분할매수{note}"})
-                else:
-                    actions.append({"action": "ERROR", "level": level.n, "reason": res.get("error", "")})
-                break   # 한 사이클에는 한 칸만
+                    # ② 안전장치 — 공시·거래정지·공매도면 사지 않고, 오늘 변동성 주의면 비중을 줄인다
+                    guard = self._guard_gate(price, now)
+                    if guard is not None and guard.blocked:
+                        self.guard_blocks += 1
+                        actions.append({"action": "GUARD", "level": level.n, "code": guard.code,
+                                        "reason": guard.reason, "detail": guard.as_dict()})
+                        key = (self.day, guard.code)
+                        if key not in self._guard_logged:
+                            self._guard_logged.add(key)
+                            self.log_trade({"side": "GUARD", "price": price, "qty": 0,
+                                            "reason": f"안전장치 차단 — {guard.reason}", "code": guard.code})
+                        break
+                    # 사다리는 위에서 아래로 — 이미 지나간 칸은 건너뛰지 않고 한 칸씩만
+                    ok, why = self.risk.check_order("BUY", level.price, level.qty, current_price=price, level=level.n)
+                    if not ok:
+                        actions.append({"action": "BLOCK", "level": level.n, "reason": why})
+                        if "급락" in why or "킬" in why:
+                            break
+                        continue
+                    qty = int(level.qty)
+                    factor = float(getattr(guard, "size_factor", 1.0) or 1.0) if guard is not None else 1.0
+                    if factor < 1.0 and qty > 1:
+                        qty = max(1, int(round(qty * factor)))
+                    note = "" if qty == int(level.qty) else f" · 변동성 주의로 {factor * 100:.0f}% 축소"
+                    res = self.broker.buy(level.price, qty, f"L{level.n}")
+                    if res.get("ok"):
+                        self.risk.note_order("BUY", res["filled_price"], qty, level.n)
+                        self.filled_levels.append(level.n)
+                        if self.entry_time is None:
+                            self.entry_time = now
+                        actions.append({"action": "BUY", "level": level.n, "price": res["filled_price"], "qty": qty})
+                        self.log_trade({"side": "BUY", "price": res["filled_price"], "qty": qty,
+                                        "level": level.n, "reason": f"{level.n}차 분할매수{note}"})
+                    else:
+                        actions.append({"action": "ERROR", "level": level.n, "reason": res.get("error", "")})
+                    break   # 한 사이클에는 한 칸만
 
-        snap = self.write_status(price)
+        snap = self.write_status(price, now)
         self.risk.save()
         snap["actions"] = actions
         snap["events"] = events

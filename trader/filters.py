@@ -49,6 +49,14 @@ SESSION_MINUTES = SESSION_CLOSE_MIN - SESSION_OPEN_MIN   # 390분
 # 장 초반에는 환산 배수가 무한정 커진다. 최소 15%(약 59분)까지만 앞당겨 본다.
 MIN_SESSION_FRACTION = 0.15
 
+# ── 집중 매수 시간대 (신규 진입 전용) ─────────────────
+# 장 초반 09:00~09:05 의 출렁임을 피하고, 거래가 붙는 09:05~10:30 에만 **신규 매수(진입)** 를
+# 허용한다. 이 필터는 진입에만 걸린다 — 손절·본전 보호·+3% 절반 익절·트레일링·장 마감
+# 청산은 엔진의 청산 판단이 먼저 끝나므로 시간대와 무관하게 장중 내내 돈다.
+# 분 단위 포함 범위다: 09:05:00 ~ 10:30:59 허용, 09:04:59 · 10:31:00 차단.
+DEFAULT_BUY_WINDOW_START = "09:05"
+DEFAULT_BUY_WINDOW_END = "10:30"
+
 # 팩터 가중치 (합 1.0) — qlib Alpha158 을 그대로 옮기지 않고 단타용 3개만 남긴 값
 W_MOMENTUM = 0.40
 W_EFFICIENCY = 0.30
@@ -71,6 +79,34 @@ def moving_average(values: Sequence[float], n: int) -> Optional[float]:
         return None
     window = vals[-n:]
     return sum(window) / n
+
+
+def parse_hhmm(value: Optional[str], default_minutes: int = 9 * 60 + 5) -> int:
+    """'09:05' · '9:05' · '0905' → 자정부터의 분(0~1439). 잘못된 값이면 default_minutes."""
+    if value is None:
+        return default_minutes
+    text = str(value).strip().replace(":", "").replace(".", "")
+    if len(text) == 3:
+        text = "0" + text
+    if len(text) != 4 or not text.isdigit():
+        return default_minutes
+    hh, mm = int(text[:2]), int(text[2:])
+    if hh > 23 or mm > 59:
+        return default_minutes
+    return hh * 60 + mm
+
+
+def format_hhmm(minutes: int) -> str:
+    """분(0~1439) → 'HH:MM'."""
+    minutes = max(0, min(23 * 60 + 59, int(minutes)))
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def in_buy_window(now: Optional[datetime], start_minutes: int, end_minutes: int) -> bool:
+    """집중 매수 시간대 안인가 — 분 단위 포함(09:05:00 ~ 10:30:59 허용, 10:31:00 차단)."""
+    now = now or now_kst()
+    hm = now.hour * 60 + now.minute
+    return int(start_minutes) <= hm <= int(end_minutes)
 
 
 def session_fraction(now: Optional[datetime] = None) -> float:
@@ -391,6 +427,12 @@ class FilterDecision:
     fails: List[str] = field(default_factory=list)
     stale: bool = False               # 캐시된 일봉을 쓴 경우
     error: str = ""
+    # 집중 매수 시간대(신규 진입 전용) — 시간대 밖이면 code="time_fail"
+    window_enabled: bool = False
+    window_ok: bool = True
+    window_start: str = ""
+    window_end: str = ""
+    window_reason: str = ""
 
     @property
     def blocked(self) -> bool:
@@ -399,6 +441,8 @@ class FilterDecision:
     def label(self) -> str:
         if self.code == "off":
             return "필터 꺼짐"
+        if self.code == "time_fail":
+            return "시간대 대기"
         return "통과" if self.ok else "차단"
 
     def as_dict(self) -> Dict[str, Any]:
@@ -430,7 +474,55 @@ class FilterDecision:
             "fails": list(self.fails),
             "stale": self.stale,
             "error": self.error,
+            "window_enabled": self.window_enabled,
+            "window_ok": self.window_ok,
+            "window_start": self.window_start,
+            "window_end": self.window_end,
+            "window_reason": self.window_reason,
         }
+
+
+# ── 집중 매수 시간대 (신규 진입 전용) ──────────────────
+def evaluate_entry_window(
+    now: Optional[datetime] = None,
+    *,
+    enabled: bool = True,
+    start: str = DEFAULT_BUY_WINDOW_START,
+    end: str = DEFAULT_BUY_WINDOW_END,
+) -> FilterDecision:
+    """집중 매수 시간대 판정 — 시간대 밖이면 신규 진입만 막는다.
+
+    순수 함수(네트워크 없음). 엔진은 청산(손절·본전·분할 익절·트레일링·장 마감)을 이 판정보다
+    먼저 처리하므로, 여기서 차단돼도 보유 포지션의 청산은 장중 내내 그대로 돈다.
+    """
+    now = now or now_kst()
+    s_min = parse_hhmm(start, parse_hhmm(DEFAULT_BUY_WINDOW_START, 0))
+    e_min = parse_hhmm(end, parse_hhmm(DEFAULT_BUY_WINDOW_END, 0))
+    start_txt, end_txt = format_hhmm(s_min), format_hhmm(e_min)
+    hm = f"{now.hour:02d}:{now.minute:02d}"
+    common = dict(
+        price=0.0,
+        window_enabled=bool(enabled),
+        window_start=start_txt,
+        window_end=end_txt,
+    )
+    if not enabled:
+        return FilterDecision(
+            ok=True, code="off",
+            reason="집중 매수 시간대 필터 꺼짐 — 장중 내내 신규 매수",
+            window_ok=True, window_reason="꺼짐", **common,
+        )
+    if in_buy_window(now, s_min, e_min):
+        return FilterDecision(
+            ok=True, code="pass",
+            reason=f"집중 매수 시간대 {start_txt}~{end_txt} 안({hm}) — 신규 매수 가능",
+            window_ok=True, window_reason=f"{start_txt}~{end_txt} 안", **common,
+        )
+    return FilterDecision(
+        ok=False, code="time_fail",
+        reason=f"집중 매수 시간대 대기 — {start_txt}~{end_txt} 밖({hm})이라 신규 매수 보류 · 보유 청산은 계속",
+        window_ok=False, window_reason=f"{start_txt}~{end_txt} 밖", **common,
+    )
 
 
 def evaluate(

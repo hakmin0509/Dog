@@ -602,7 +602,7 @@
 
             <div class="card">
               <h2><span class="n">G</span>진입 필터 <span class="right" id="filterRight">—</span></h2>
-              <p class="lead" style="margin-bottom:10px">사기 전에 자리를 봅니다. 세 필터를 모두 통과할 때만 신규 진입하고, <b>청산은 막지 않습니다</b>.</p>
+              <p class="lead" style="margin-bottom:10px">사기 전에 자리를 봅니다. 세 필터를 모두 통과하고 <b>집중 매수 시간대</b> 안일 때만 신규 진입하며, <b>청산은 막지 않습니다</b>.</p>
 
               <div class="switchrow">
                 <div><div class="t">상승 추세 필터 (이평선 정배열)</div><div class="d">현재가 &gt; <b>20일선</b> &gt; <b>60일선</b>(·150일선 위)일 때만 진입 — 역배열·하락 구간을 거릅니다</div></div>
@@ -625,6 +625,19 @@
               <div class="field" id="qlibWrap">
                 <div class="lab">기준 점수 <span class="v" id="qlibMinVal">55점</span></div>
                 <input type="range" id="f-qlibmin" min="0" max="90" step="5" aria-label="팩터 기준 점수">
+              </div>
+
+              <div class="switchrow">
+                <div><div class="t">집중 매수 시간대 <span class="badge acc" style="font-size:9px" id="buyWinBadge">09:05~10:30</span></div><div class="d">장 초반 09:00~09:05 변동성을 피하고 <b id="buyWinDesc">09:05~10:30</b> 에만 <b>신규 매수</b> — 손절·본전 보호·+3% 절반 익절·트레일링·장 마감 청산은 10:30 이후에도 그대로</div></div>
+                <label class="sw"><input type="checkbox" id="f-buywin" aria-label="집중 매수 시간대"><span></span></label>
+              </div>
+              <div class="field" id="buyWinWrap">
+                <div class="lab">신규 매수 허용 시간 (KST) <span class="v" id="buyWinRange">09:05~10:30</span></div>
+                <div style="display:flex;gap:8px">
+                  <div class="inp sm" style="flex:1"><input id="f-buywin-start" type="time" value="09:05" aria-label="집중 매수 시작 시간"></div>
+                  <div class="inp sm" style="flex:1"><input id="f-buywin-end" type="time" value="10:30" aria-label="집중 매수 끝 시간"></div>
+                </div>
+                <p class="hint">이 시간대 밖에서는 <b>신규 매수만</b> 보류합니다(<span class="mono">BUY_WINDOW_ENABLED</span> · 상태/일지 <span class="mono">FILTER</span> · <span class="mono">time_fail</span>). 보유 종목의 청산은 장중 내내 돕니다.</p>
               </div>
 
               <div class="hr"></div>
@@ -1168,6 +1181,9 @@ var S = {
   volRatio: num(lsGet('volRatio',1.3),1.3),
   qlibFactor: lsGet('qlibFactor','1') === '1',
   qlibMin: num(lsGet('qlibMin',55),55),
+  buyWindow: lsGet('buyWindow','1') === '1',
+  buyStart: /^\d{2}:\d{2}$/.test(lsGet('buyStart','09:05')) ? lsGet('buyStart','09:05') : '09:05',
+  buyEnd: /^\d{2}:\d{2}$/.test(lsGet('buyEnd','10:30')) ? lsGet('buyEnd','10:30') : '10:30',
   supplyFilter: lsGet('supplyFilter','1') === '1',
   supplyBonus: num(lsGet('supplyBonus',8),8),
   shortsAvoid: lsGet('shortsAvoid','1') === '1',
@@ -1725,6 +1741,7 @@ function filterLabelOf(){
   if (S.trendFilter) on.push('추세');
   if (S.volFilter) on.push('거래량');
   if (S.qlibFactor) on.push('팩터');
+  if (S.buyWindow) on.push('시간대');
   if (S.supplyFilter) on.push('수급');
   if (S.dartFilter) on.push('공시');
   if (S.econFilter) on.push('일정');
@@ -2430,6 +2447,13 @@ function renderStrategy(){
   $('f-trend').checked = S.trendFilter;
   $('f-vol').checked = S.volFilter;
   $('f-qlib').checked = S.qlibFactor;
+  $('f-buywin').checked = S.buyWindow;
+  $('f-buywin-start').value = S.buyStart;
+  $('f-buywin-end').value = S.buyEnd;
+  $('buyWinWrap').className = 'field' + (S.buyWindow ? '' : ' dim');
+  $('buyWinBadge').textContent = S.buyStart + '~' + S.buyEnd;
+  $('buyWinDesc').textContent = S.buyStart + '~' + S.buyEnd;
+  $('buyWinRange').textContent = S.buyStart + '~' + S.buyEnd;
   $('f-volratio').value = S.volRatio;
   $('f-qlibmin').value = S.qlibMin;
   fillRange($('f-drop')); fillRange($('f-tp')); fillRange($('f-sl'));
@@ -2726,6 +2750,7 @@ function renderRisk(){
     ['상승 추세 필터', S.trendFilter ? '20일선 > 60일선 위' : '꺼짐'],
     ['거래량 급증 필터', S.volFilter ? '20일 평균 × ' + S.volRatio.toFixed(1) : '꺼짐'],
     ['qlib 팩터 점수', S.qlibFactor ? S.qlibMin + '점 이상' : '꺼짐'],
+    ['집중 매수 시간대', S.buyWindow ? S.buyStart + '~' + S.buyEnd + ' 신규 매수만' : '꺼짐'],
     ['트레일링 스탑', S.trail ? '고점 −' + S.trailPct.toFixed(1) + '%' : '꺼짐'],
     ['본전 보호', S.be ? '+' + S.beTrig.toFixed(1) + '% → 평단 +' + S.beBuf.toFixed(1) + '%' : '꺼짐'],
     ['1차 분할 익절', '2주 이상 · +3.0% 도달 시 절반 익절 → 트레일링'],
@@ -2796,6 +2821,12 @@ function envText(){
     '',
     '# 일봉 재조회 간격(초)',
     'FILTER_CACHE_SECONDS=300',
+    '',
+    '# ── 집중 매수 시간대 (신규 진입 전용 · 청산은 장중 내내) ──',
+    '# 09:05~10:30 밖에는 신규 매수만 보류(FILTER · time_fail). 손절·익절·트레일링·장마감 청산은 그대로',
+    'BUY_WINDOW_ENABLED=' + (S.buyWindow ? 'true' : 'false'),
+    'BUY_WINDOW_START=' + S.buyStart,
+    'BUY_WINDOW_END=' + S.buyEnd,
     '',
     '# ── 안전장치 ① 수급 · 공매도 · 거래상태 ──',
     '# 외국인·기관 순매수 종목에 팩터 점수 가산점(최대 +' + S.supplyBonus + '점), 거래정지 종목 제외',
@@ -3078,6 +3109,21 @@ function bind(){
     S.qlibMin = parseInt(this.value,10); fillRange(this); CACHE = {}; save();
     $('qlibMinVal').textContent = S.qlibMin + '점'; $('qlibMinLabel').textContent = S.qlibMin;
     renderStrategy(); renderDash(); renderShadow(); renderEnv();
+  });
+  $('f-buywin').addEventListener('change', function(){
+    S.buyWindow = this.checked; save(); renderStrategy(); renderDash(); renderEnv();
+    toast(S.buyWindow ? '집중 매수 시간대를 켰습니다 — ' + S.buyStart + '~' + S.buyEnd + ' 신규 매수만' : '집중 매수 시간대를 껐습니다 — 장중 내내 신규 매수');
+  });
+  ['f-buywin-start', 'f-buywin-end'].forEach(function(id){
+    $(id).addEventListener('change', function(){
+      var v = /^\d{2}:\d{2}$/.test(this.value) ? this.value : (id === 'f-buywin-start' ? '09:05' : '10:30');
+      if (id === 'f-buywin-start') S.buyStart = v; else S.buyEnd = v;
+      if (S.buyStart > S.buyEnd){
+        if (id === 'f-buywin-start') S.buyEnd = S.buyStart; else S.buyStart = S.buyEnd;
+        toast('시작이 끝보다 늦어 ' + S.buyStart + '~' + S.buyEnd + ' 로 맞췄습니다');
+      }
+      save(); renderStrategy(); renderDash(); renderEnv();
+    });
   });
 
   // 다종목 스캐너 (두 화면의 토글·입력은 같은 상태를 본다)

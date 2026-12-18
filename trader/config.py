@@ -16,8 +16,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 try:  # 관심종목 타입·기본값 (scanner 는 filters 만 의존한다 — 순환 없음)
+    from .filters import DEFAULT_BUY_WINDOW_END, DEFAULT_BUY_WINDOW_START, format_hhmm, parse_hhmm
     from .scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
 except ImportError:  # pragma: no cover - 단독 실행 경로(python bot.py)
+    from filters import DEFAULT_BUY_WINDOW_END, DEFAULT_BUY_WINDOW_START, format_hhmm, parse_hhmm
     from scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
 
 TRUTHY = {"1", "true", "yes", "on", "y", "t"}
@@ -73,6 +75,12 @@ def _float(value: Optional[str], default: float) -> float:
         return float(str(value).replace(",", "").strip())
     except (TypeError, ValueError):
         return default
+
+
+def _hhmm(value: Optional[str], default: str) -> str:
+    """'9:05' · '0905' · '09:05' → 'HH:MM'. 잘못된 값이면 default."""
+    default_min = parse_hhmm(default, 9 * 60 + 5)
+    return format_hhmm(parse_hhmm(value, default_min))
 
 
 def _watchlist(value: Optional[str]) -> List[WatchItem]:
@@ -140,6 +148,14 @@ class Settings:
     qlib_factor_enabled: bool = True     # qlib Alpha158 경량 팩터 점수
     qlib_min_score: float = 55.0         # 이 점수 미만이면 진입 금지 (0~100)
     filter_cache_seconds: float = 300.0  # 일봉 재조회 간격(초)
+
+    # ── 집중 매수 시간대 (신규 진입 전용) ─────────────
+    # 장 초반 변동성이 큰 09:00~09:05 를 피하고 09:05~10:30(KST) 에만 신규 매수(진입)를 허용한다.
+    # 이 필터는 신규 매수에만 적용된다 — 보유 종목의 손절·본전 보호·+3% 절반 익절·트레일링·
+    # 장 마감 청산은 시간대와 무관하게 장중 내내 계속 돈다.
+    buy_window_enabled: bool = True
+    buy_window_start: str = DEFAULT_BUY_WINDOW_START   # HH:MM (분 포함)
+    buy_window_end: str = DEFAULT_BUY_WINDOW_END
 
     # ── 안전장치 ① 수급 (외국인·기관) · 공매도 · 거래상태 ──
     supply_filter_enabled: bool = True       # 수급 가산점을 순위에 반영
@@ -261,6 +277,16 @@ class Settings:
                 )
         if self.scan_request_interval < 0.1:
             w.append("스캔 종목 간격이 0.1초 미만입니다. 토스 rate limit(429)에 걸릴 수 있습니다.")
+        if self.buy_window_enabled:
+            w_start = parse_hhmm(self.buy_window_start, -1)
+            w_end = parse_hhmm(self.buy_window_end, -1)
+            if w_start < 0 or w_end < 0:
+                w.append("집중 매수 시간대(BUY_WINDOW_START·BUY_WINDOW_END)는 '09:05' 같은 HH:MM 형식이어야 합니다.")
+            elif w_start > w_end:
+                w.append("집중 매수 시간대 시작(BUY_WINDOW_START)이 끝(BUY_WINDOW_END)보다 늦습니다. "
+                         "09:05~10:30 처럼 시작 ≤ 끝으로 두세요.")
+            elif w_start == w_end:
+                w.append("집중 매수 시간대 시작과 끝이 같아 그 1분에만 신규 매수가 됩니다. 09:05~10:30 정도를 권합니다.")
         if self.supply_filter_enabled and self.supply_bonus_points <= 0:
             w.append("수급 필터가 켜져 있는데 가산점이 0점입니다. 외국인·기관 순매수를 순위에 반영하지 않습니다.")
         if self.supply_filter_enabled and self.supply_lookback_days < 1:
@@ -307,6 +333,7 @@ class Settings:
                           f"({self.volume_lookback_days}일 평균 × {self.volume_surge_ratio:.1f})"),
             ("qlib 팩터 점수", f"{str(self.qlib_factor_enabled).lower()} "
                           f"({self.qlib_min_score:.0f}점 이상 · 모멘텀40·효율30·레인지30)"),
+            ("집중 매수 시간대", self.buy_window_summary()),
             ("다종목 스캐너", self.scanner_summary()),
             ("수급 필터(①)", self.supply_summary()),
             ("공매도 회피(①)", f"{str(self.shorts_avoid_enabled).lower()} ({self.shorts_max_ratio:.0f}% 이상)"),
@@ -323,6 +350,13 @@ class Settings:
             return "꺼짐"
         return (f"켜짐 · 2주 이상 보유가 평단 +{self.partial_tp_pct:.1f}% 도달 시 절반 익절 → "
                 "남은 수량은 트레일링·본전 보호로")
+
+    def buy_window_summary(self) -> str:
+        """화면·로그 한 줄 — 집중 매수 시간대(신규 진입 전용 · 청산은 장중 내내)."""
+        if not self.buy_window_enabled:
+            return "꺼짐 · 장중 내내 신규 매수"
+        return (f"켜짐 · {self.buy_window_start}~{self.buy_window_end} 에만 신규 매수 "
+                "(손절·익절·트레일링 청산은 장중 내내)")
 
     # ── 파생 값 (안전장치) ───────────────────────────
     def supply_summary(self) -> str:
@@ -419,6 +453,9 @@ class Settings:
             qlib_factor_enabled=_bool(get("QLIB_FACTOR_ENABLED"), True),
             qlib_min_score=min(100.0, max(0.0, _float(get("QLIB_MIN_SCORE"), 55.0))),
             filter_cache_seconds=max(0.0, _float(get("FILTER_CACHE_SECONDS"), 300.0)),
+            buy_window_enabled=_bool(get("BUY_WINDOW_ENABLED"), True),
+            buy_window_start=_hhmm(get("BUY_WINDOW_START"), DEFAULT_BUY_WINDOW_START),
+            buy_window_end=_hhmm(get("BUY_WINDOW_END"), DEFAULT_BUY_WINDOW_END),
             supply_filter_enabled=_bool(get("SUPPLY_FILTER_ENABLED"), True),
             supply_bonus_points=max(0.0, _float(get("SUPPLY_BONUS_POINTS"), 8.0)),
             supply_lookback_days=max(1, _int(get("SUPPLY_LOOKBACK_DAYS"), 5)),
