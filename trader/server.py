@@ -2,6 +2,10 @@
 
   python server.py --port 8787      → http://127.0.0.1:8787
 읽기 전용입니다(주문·설정 변경 없음). 봇은 bot.py 로 돌립니다.
+
+같은 폴더 위의 index.html(Dog Bot Pro 다크 터미널)이 있으면 `/` 에서 그 화면을 내려주고,
+화면이 /api/status · /api/journal 을 5초마다 읽어 실시간 상태를 표시합니다.
+index.html 이 없으면 예전 내장 상태판(PAGE)을 내려줍니다.
 """
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 STATE_DIR = Path(os.getenv("STATE_DIR", "state"))
+INDEX_HTML = Path(__file__).resolve().parent.parent / "index.html"
 
 PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -71,27 +76,63 @@ tick(); setInterval(tick, 5000);
 </script></html>"""
 
 
+def _journal_tail(limit: int = 40) -> list:
+    """state/journal.jsonl 마지막 limit줄을 JSON 목록으로 읽는다(읽기 전용)."""
+    path = STATE_DIR / "journal.jsonl"
+    if not path.exists():
+        return []
+    out: list = []
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    except OSError:
+        return []
+    return out[-limit:]
+
+
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code: int, body: bytes, ctype: str) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
+    CORS = {"Access-Control-Allow-Origin": "*"}
+
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.startswith("/api/status"):
-            path = STATE_DIR / "status.json"
-            if not path.exists():
-                self._send(404, '{"error":"status.json 없음"}'.encode("utf-8"), "application/json; charset=utf-8")
+        path = self.path.split("?", 1)[0]
+        if path == "/api/status":
+            p = STATE_DIR / "status.json"
+            if not p.exists():
+                self._send(404, '{"error":"status.json 없음"}'.encode("utf-8"), "application/json; charset=utf-8", self.CORS)
                 return
             try:
-                self._send(200, path.read_bytes(), "application/json; charset=utf-8")
+                self._send(200, p.read_bytes(), "application/json; charset=utf-8", self.CORS)
             except OSError:
-                self._send(500, '{"error":"읽기 실패"}'.encode("utf-8"), "application/json; charset=utf-8")
+                self._send(500, '{"error":"읽기 실패"}'.encode("utf-8"), "application/json; charset=utf-8", self.CORS)
             return
-        if self.path in ("/", "/index.html"):
+        if path == "/api/journal":
+            body = json.dumps(_journal_tail(), ensure_ascii=False).encode("utf-8")
+            self._send(200, body, "application/json; charset=utf-8", self.CORS)
+            return
+        if path in ("/", "/index.html"):
+            if INDEX_HTML.exists():
+                try:
+                    self._send(200, INDEX_HTML.read_bytes(), "text/html; charset=utf-8")
+                    return
+                except OSError:
+                    pass
             self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
             return
         self._send(404, b"not found", "text/plain; charset=utf-8")
