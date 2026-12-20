@@ -178,6 +178,35 @@ python bot.py --scan --demo    # 키 없이 가상 시세로 같은 표 (같은 
 > 주기 180초는 호출 점유율 4% 수준으로 429에 여유가 있습니다. 429가 보이면 `SCAN_INTERVAL_SECONDS` 를
 > 늘리거나 `WATCHLIST` 를 줄이세요(종목 수 × 간격이 주기의 절반을 넘으면 `--check` 가 경고합니다).
 
+### 3-3. 텔레그램 매매 알림 (선택)
+
+PC·도커에서 돌리는 봇이 **시작 · 매수 체결 · 매도 체결 · 장 마감 요약 · 오류**를 텔레그램으로 보내 줍니다.
+토큰과 Chat ID 는 공개 저장소에 올리지 않고 `trader/.env` 에만 적습니다. 비어 있으면 **조용히 꺼집니다**(오류 없음).
+
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `TELEGRAM_ENABLED` | `true` | 알림 스위치. `false` 면 보내지 않습니다 |
+| `TELEGRAM_BOT_TOKEN` | (비어 있음) | 텔레그램 `@BotFather` → `/newbot` 으로 받는 봇 토큰 |
+| `TELEGRAM_CHAT_ID` | (비어 있음) | 알림 받을 채팅의 숫자 ID (봇과 대화를 한 번 시작한 뒤 확인, 채널이면 `-100…`) |
+
+`TELEGRAM_ENABLED=true` 여도 **토큰 또는 Chat ID 가 비어 있으면 자동으로 꺼집니다** — 봇은 알림 없이 그대로 돕니다.
+
+| 알림 | 보내는 때 | 내용 |
+|---|---|---|
+| 시작 | `python bot.py --run` 시작 직후 | 실행 모드(모의/실전) · 감시 종목 수 · 1회 주문금액 |
+| 매수 체결 | 분할매수 체결 | 종목명(코드) · 수량 · 매수가 · 총액 · 사유 · 스캐너 점수/근거 |
+| 매도 체결 | 절반익절 · 트레일링 · 본전 보호 · 손절 · 익절 · 시간 청산 · 장마감 청산 · 킬스위치 | 구분 · 종목명(코드) · 수량 · 매도가 · 실현손익(원·%) · 남은 보유 |
+| 장 마감 요약 | 평일 15:30 이후 하루 1통 | 오늘 매수·매도 건수 · 누적 실현손익 |
+| 오류 | 주문 실패 · 킬스위치 작동 | 사유 |
+
+메시지 머리에는 **`[모의]`** 또는 **`[실전]`** 이 붙습니다. `[실전]` 은 `DRY_RUN=false` 이고 `TOSS_LIVE_ORDERS=true` 인,
+실제 주문이 나가는 상태에서만입니다(`DRY_RUN=false` 라도 `TOSS_LIVE_ORDERS=false` 면 `[모의]`).
+
+- 전송은 표준 라이브러리 `urllib` 로 `https://api.telegram.org/bot<TOKEN>/sendMessage` 에 timeout 5초로 POST 합니다(추가 의존성 없음).
+- **알림은 매매를 막지 않습니다** — 네트워크 오류·HTTP 오류·토큰 미설정·알림 모듈 오류는 모두 삼키고 로그(`dog.notifier`)만 남깁니다.
+- `python bot.py --check` 의 설정 요약에 `텔레그램 알림` 줄이 보입니다(토큰·Chat ID 는 마스킹).
+- 상태판(`server.py` · `index.html` LOCAL API 모드)은 `status.json` 의 `notify.telegram` 으로 켜짐/꺼짐만 보여 줍니다(토큰 값은 싣지 않습니다).
+
 ---
 
 ## 4. 안전장치 — 무엇이 막아 주나
@@ -237,11 +266,12 @@ trader/
   strategies.py    전략 3종·호가단위·사다리 계산
   shadow.py        섀도 계좌 시뮬레이션
   toss_client.py   토스 Open API (OAuth2·계좌·시세·캔들·잔고·주문)
+  notifier.py      텔레그램 매매 알림 (시작·매수·매도·장 마감 요약 · 실패해도 매매를 막지 않음)
   server.py        로컬 상태판(읽기 전용)
   config.py        .env 로딩·안전 기본값
   Dockerfile · docker-compose.yml
   .env.example
-  tests/           test_core · test_filters · test_scanner · test_guards · test_buy_window (218개)
+  tests/           test_core · test_filters · test_scanner · test_guards · test_buy_window · test_volume_bonus · test_notifier (270개)
 ```
 
 ## 7. 알아 둘 한계

@@ -51,6 +51,14 @@ async function tick(){
     if (econ.events && econ.events.length) bits.push(econ.events.map(e => e.label).join('·'));
     return bits.length ? bits.join(' · ') : '평온 (' + ((g.disclosure || {}).mode === 'opendart' ? 'DART 연동' : '수동 목록') + ')';
   }
+  /* 텔레그램 알림 한 줄 — status.json 의 notify.telegram (토큰·Chat ID 값은 싣지 않는다) */
+  function telegramText(s){
+    const tg = (s.notify && s.notify.telegram) || null;
+    if (!tg) return '—';
+    if (tg.active) return '켜짐';
+    if (!tg.enabled) return '꺼짐 (TELEGRAM_ENABLED=false)';
+    return '꺼짐 (토큰·Chat ID 없음)';
+  }
   try{
     const r = await fetch('/api/status'); const s = await r.json();
     const rows = [
@@ -62,6 +70,7 @@ async function tick(){
       ['오늘 손익', (s.day_pnl_pct>0?'+':'') + (s.day_pnl_pct||0) + '%'],
       ['킬스위치', (s.risk && s.risk.halted) ? '작동' : '정상'],
       ['안전장치', guardText(s)],
+      ['텔레그램', telegramText(s)],
     ];
     document.getElementById('summary').innerHTML = rows.map(([k,v]) =>
       '<div class="kv"><span class="k">'+k+'</span><span class="v">'+v+'</span></div>').join('');

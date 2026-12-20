@@ -1297,6 +1297,7 @@ python bot.py --status</pre>
                 <div class="checkitem"><span class="ic">·</span><div><div class="t">모의투자 서버가 없습니다</div><div class="d">토스 Open API는 실계좌로만 연결됩니다. 그래서 기본값이 잠금입니다.</div></div></div>
                 <div class="checkitem"><span class="ic">·</span><div><div class="t">허용 IP 등록 필수</div><div class="d">등록되지 않은 IP는 403. 공유기·테더링은 IP가 바뀝니다.</div></div></div>
                 <div class="checkitem"><span class="ic">·</span><div><div class="t">매수·매도는 지정가로</div><div class="d">시장가는 상한가 버퍼 때문에 현금이 빠듯하면 거부됩니다. 엔진은 현재가 ±0.2% 지정가를 씁니다.</div></div></div>
+                <div class="checkitem"><span class="ic">·</span><div><div class="t">텔레그램 알림은 .env 에서만</div><div class="d"><span class="mono">TELEGRAM_BOT_TOKEN</span> · <span class="mono">TELEGRAM_CHAT_ID</span> 를 <span class="mono">trader/.env</span> 에 넣으면 시작·매수·매도·장 마감 요약이 텔레그램으로 옵니다. 비어 있으면 자동으로 꺼집니다.</div></div></div>
               </div>
             </div>
           </div>
@@ -2554,13 +2555,16 @@ function renderRail(){
   var box = $('railStatus');
   var halted = shadowData(S.strat, 20).typical.kills > 0;
   var econ = econState();
+  var tgn = (TERM.api && TERM.status && TERM.status.notify && TERM.status.notify.telegram) || null;
+  var tgLabel = tgn ? (tgn.active ? 'ON' : 'OFF') : '.env 설정';
   box.innerHTML =
     '<div class="row"><span>실행 모드</span><b class="ok">모의 · 잠금</b></div>' +
     '<div class="row"><span>토스 API</span><b>' + (S.eId ? '키 입력됨' : '미입력') + '</b></div>' +
     '<div class="row"><span>킬스위치</span><b class="' + (halted?'warn':'') + '">' + (halted?'경고':'정상') + '</b></div>' +
     '<div class="row"><span>안전장치</span><b id="railGuard" class="' + (econ.caution ? 'warn' : '') + '">' +
       (econ.caution ? (econ.action === 'hold' ? '진입 보류' : econ.action === 'reduce' ? '비중 ' + Math.round(econ.factor*100) + '%' : '주의') : '평온') + '</b></div>' +
-    '<div class="row"><span>1회 한도</span><b>' + won(S.maxOrder) + '</b></div>';
+    '<div class="row"><span>1회 한도</span><b>' + won(S.maxOrder) + '</b></div>' +
+    '<div class="row"><span>텔레그램</span><b' + (tgn && tgn.active ? ' class="ok"' : '') + '>' + tgLabel + '</b></div>';
 }
 
 /* ── 선 그래프 ─────────────────────────────── */
@@ -3117,7 +3121,8 @@ function renderRisk(){
     ['거래량 3배↑ 양봉 가산점', S.vol3Bonus ? '거래량 3.0배↑ + 양봉 → 순위 +' + S.vol3Pts + '점' : '꺼짐'],
     ['가격 이상치', '현재가 ±30% 벗어나면 거부'],
     ['중복 주문 방지', '같은 칸 5초'],
-    ['주문 방식', 'marketable LIMIT (현재가 ±0.2%)']
+    ['주문 방식', 'marketable LIMIT (현재가 ±0.2%)'],
+    ['텔레그램 매매 알림', 'TELEGRAM_ENABLED=true · 토큰·Chat ID 는 .env 에만']
   ];
   $('deviceTable').innerHTML = devices.map(function(d){
     var off = (d[1] === '꺼짐');
@@ -3257,6 +3262,12 @@ function envText(){
     'FEE_BPS=1.5',
     'SELL_TAX_BPS=15.0',
     'SLIPPAGE_BPS=5.0',
+    '',
+    '# ── 텔레그램 매매 알림 (선택) ──',
+    '# 토큰·Chat ID 중 하나라도 비면 조용히 꺼집니다. 실제 값은 이 화면에 적지 말고 trader/.env 에만 넣으세요.',
+    'TELEGRAM_ENABLED=true',
+    'TELEGRAM_BOT_TOKEN=',
+    'TELEGRAM_CHAT_ID=',
     '',
     'STATE_DIR=state'
   ];
@@ -3971,7 +3982,9 @@ function renderCtlStatus(){
   var dotCls = TERM.killed ? 'risk' : (TERM.paused ? 'warn' : '');
   var text;
   if (TERM.api && TERM.status){
-    text = (live ? 'LIVE 실주문' : 'PAPER 주문 잠금') + ' · LOCAL API · 갱신 ' + (TERM.status.updated_at || '—') + ' · ' + (TERM.status.strategy_label || '');
+    var tg = (TERM.status.notify && TERM.status.notify.telegram) || null;
+    var tgTxt = tg ? (' · 텔레그램 ' + (tg.active ? 'ON' : 'OFF')) : '';
+    text = (live ? 'LIVE 실주문' : 'PAPER 주문 잠금') + ' · LOCAL API · 갱신 ' + (TERM.status.updated_at || '—') + ' · ' + (TERM.status.strategy_label || '') + tgTxt;
   } else {
     text = (live ? 'LIVE 실주문' : 'PAPER 모의') + ' · DEMO 시뮬레이션 · ' + (TERM.session ? TERM.session.label : stratOf(S.strat).name);
   }
@@ -4071,6 +4084,7 @@ function pollApi(){
   }).then(function(){
     renderHeader();
     renderTerminal();
+    renderRail();
   }, function(){
     if (TERM.api){
       TERM.api = false; TERM.status = null; TERM.journal = [];

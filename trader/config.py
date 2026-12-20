@@ -220,6 +220,13 @@ class Settings:
     slippage_bps: float = 5.0
     state_dir: str = "state"
 
+    # ── 텔레그램 매매 알림 (선택) ──────────────────────
+    # TELEGRAM_ENABLED=true 여도 토큰·Chat ID 중 하나라도 비어 있으면 조용히 꺼진다.
+    # 토큰·Chat ID 는 공개 저장소에 올리지 않고 .env 에만 적는다.
+    telegram_enabled: bool = True
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+
     warnings: List[str] = field(default_factory=list)
 
     # ── 파생 값 ──────────────────────────────────────
@@ -231,6 +238,11 @@ class Settings:
     @property
     def has_credentials(self) -> bool:
         return bool(self.client_id.strip() and self.client_secret.strip())
+
+    @property
+    def telegram_active(self) -> bool:
+        """텔레그램 알림이 실제로 나가는 상태인가 — 스위치 + 토큰 + Chat ID."""
+        return bool(self.telegram_enabled and self.telegram_bot_token.strip() and self.telegram_chat_id.strip())
 
     @property
     def mode_label(self) -> str:
@@ -352,7 +364,16 @@ class Settings:
             ("트레일링 스탑", f"{str(self.trailing).lower()} ({self.trailing_pct:.1f}%)"),
             ("본전 보호", f"{str(self.breakeven).lower()} (+{self.breakeven_trigger_pct:.1f}% → +{self.breakeven_buffer_pct:.1f}%)"),
             ("분할 익절", self.partial_summary()),
+            ("텔레그램 알림", self.telegram_summary()),
         ]
+
+    def telegram_summary(self) -> str:
+        """화면·로그 한 줄 — 텔레그램 알림 상태(토큰·Chat ID 는 마스킹)."""
+        if not self.telegram_enabled:
+            return "꺼짐 (TELEGRAM_ENABLED=false)"
+        if not self.telegram_active:
+            return "꺼짐 (토큰·Chat ID 없음 → 자동 비활성)"
+        return f"켜짐 · 토큰 {mask(self.telegram_bot_token, 3)} · Chat ID {mask(self.telegram_chat_id, 2)}"
 
     def partial_summary(self) -> str:
         """화면·로그 한 줄 — 단타용 1차 분할 익절 상태."""
@@ -516,6 +537,9 @@ class Settings:
             sell_tax_bps=_float(get("SELL_TAX_BPS"), 15.0),
             slippage_bps=_float(get("SLIPPAGE_BPS"), 5.0),
             state_dir=(get("STATE_DIR") or "state").strip(),
+            telegram_enabled=_bool(get("TELEGRAM_ENABLED"), True),
+            telegram_bot_token=(get("TELEGRAM_BOT_TOKEN") or "").strip(),
+            telegram_chat_id=(get("TELEGRAM_CHAT_ID") or "").strip(),
         )
         s.validate()
         return s

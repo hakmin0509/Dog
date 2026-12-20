@@ -20,6 +20,7 @@ import logging
 import sys
 import time
 import unicodedata
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import List, Optional
@@ -614,8 +615,101 @@ def cmd_reset(s: Settings) -> int:
     return 0
 
 
+# ── 텔레그램 알림 도우미 ──────────────────────────────
+def notify_start(notifier, s: Settings, engine) -> bool:
+    """봇 시작 알림 1통 — 실행 모드(모의/실전) · 감시 종목 수 · 1회 주문금액."""
+    if notifier is None:
+        return False
+    scanner = getattr(engine, "scanner", None)
+    watch_n = len(getattr(scanner, "watchlist", []) or []) if scanner is not None else 0
+    rule = getattr(engine, "rule", None)
+    try:
+        return bool(notifier.notify_start(
+            mode_label=str(getattr(s, "mode_label", "모의") or "모의"),
+            dry_run=bool(getattr(s, "dry_run", True)),
+            live_orders_flag=bool(getattr(s, "live_orders_flag", False)),
+            watch_count=watch_n,
+            scanner=scanner is not None,
+            per_order_krw=int(getattr(s, "per_order_krw", 0) or 0),
+            daily_limit_krw=int(getattr(s, "daily_limit_krw", 0) or 0),
+            strategy_label=str(getattr(rule, "label", "") or ""),
+            symbol_label=f"{s.symbol_name}({s.symbol})",
+        ))
+    except Exception as e:  # noqa: BLE001 — 알림 오류로 봇 시작을 막지 않는다
+        log.warning("시작 알림 실패(무시): %s", e)
+        return False
+
+
+def market_closed_for_day(now: Optional[datetime] = None) -> bool:
+    """그날 장이 끝났는가 — 평일 15:30 이후(휴장일 판별은 하지 않는다)."""
+    now = now or now_kst()
+    if now.weekday() >= 5:
+        return False
+    return now.hour * 60 + now.minute >= 15 * 60 + 30
+
+
+def summarize_day(state_dir, day: str) -> dict:
+    """journal.jsonl 에서 그날의 매수·매도 건수와 실현손익 합계를 읽는다."""
+    path = Path(state_dir) / "journal.jsonl"
+    out = {"buys": 0, "sells": 0, "trades": 0, "pnl": 0}
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    for ln in raw.splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            row = json.loads(ln)
+        except ValueError:
+            continue
+        if not str(row.get("at", "")).startswith(day):
+            continue
+        side = str(row.get("side", "")).upper()
+        if side == "BUY":
+            out["buys"] += 1
+        elif side == "SELL":
+            out["sells"] += 1
+            try:
+                out["pnl"] += int(row.get("pnl") or 0)
+            except (TypeError, ValueError):
+                pass
+    out["trades"] = out["buys"] + out["sells"]
+    return out
+
+
+def maybe_send_close_summary(notifier, s: Settings, engine, state: dict,
+                             now: Optional[datetime] = None) -> bool:
+    """장 마감 뒤 하루 한 번 오늘 거래 요약(매매 건수 · 누적 손익)을 보낸다."""
+    if notifier is None or not getattr(notifier, "active", False):
+        return False
+    now = now or now_kst()
+    if not market_closed_for_day(now):
+        return False
+    day = now.strftime("%Y-%m-%d")
+    if state.get("close_day") == day:
+        return False
+    state_dir = getattr(engine, "state_dir", Path(getattr(s, "state_dir", "state")))
+    summ = summarize_day(state_dir, day)
+    risk = getattr(engine, "risk", None)
+    pos = getattr(risk, "position", None)
+    open_qty = int(getattr(pos, "qty", 0) or 0)
+    try:
+        sent = bool(notifier.notify_close_summary(
+            day, buy_count=summ["buys"], sell_count=summ["sells"],
+            realized_pnl=summ["pnl"], open_qty=open_qty,
+        ))
+    except Exception as e:  # noqa: BLE001 - 알림 오류로 봇을 세우지 않는다
+        log.warning("장 마감 요약 알림 실패(무시): %s", e)
+        sent = False
+    state["close_day"] = day
+    return sent
+
+
 def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
     engine = build_engine(s, demo=demo)
+    notifier = getattr(engine, "notifier", None)
     print_settings(s)
     head(f"자동매매 시작 — {s.mode_label}{' (데모)' if demo else ''}")
     if engine.scanner is not None:
@@ -635,8 +729,14 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
         econ = engine.guards.econ()
         if econ.caution:
             print(f"   ⚠ {econ.reason}")
+    if notifier is not None:
+        print("   텔레그램 알림: " + ("켜짐 — 시작·매수·매도·장 마감 요약을 보냅니다"
+                                    if getattr(notifier, "active", False) else
+                                    "꺼짐 (토큰·Chat ID 없음 또는 TELEGRAM_ENABLED=false)"))
     print("   중지: Ctrl+C")
     line()
+    notify_start(notifier, s, engine)
+    close_state: dict = {}
     i = 0
     try:
         while True:
@@ -657,6 +757,7 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
                     if w.get("symbol") == snap.get("symbol"):
                         extra = (f" · {w.get('volume_bonus_label')}" if w.get("volume_bonus") else "")
                         print(f"        ↳ 스캔 1등 {w['name']}({w['symbol']}) · 통과 {scan.get('passed')}/{scan.get('count')}종목{extra}")
+            maybe_send_close_summary(notifier, s, engine, close_state)
             if loops and i >= loops:
                 break
             time.sleep(s.poll_seconds)

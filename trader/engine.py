@@ -26,6 +26,7 @@ try:  # 패키지 실행과 단독 실행을 모두 지원
         filter_settings,
     )
     from .guards import GuardDecision, build_guards
+    from .notifier import sell_kind_label, won as won_text
     from .risk import Limits, RiskManager, now_kst
     from .strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 except ImportError:  # pragma: no cover - 단독 실행 경로
@@ -36,6 +37,7 @@ except ImportError:  # pragma: no cover - 단독 실행 경로
         filter_settings,
     )
     from guards import GuardDecision, build_guards
+    from notifier import sell_kind_label, won as won_text
     from risk import Limits, RiskManager, now_kst
     from strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 
@@ -290,9 +292,11 @@ class Engine:
         state_dir: Optional[Path] = None,
         scanner=None,
         guards=None,
+        notifier=None,
     ):
         self.broker = broker
         self.s = settings
+        self.notifier = notifier           # 텔레그램 알림(선택) — 실패해도 매매를 막지 않는다
         self.rule: Rule = get_rule(settings.strategy)
         self.state_dir = Path(state_dir or settings.state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -519,9 +523,84 @@ class Engine:
             "guards": self.guard_state(),
             "size_factor": round(float(self.size_factor or 1.0), 2),
             "scanner": self.scan_state(),
+            "notify": self.notify_state(),
             "risk": self.risk.status(),
             "api": {"min_interval": self.s.min_request_interval},
         }
+
+    def notify_state(self) -> Dict[str, Any]:
+        """status.json 에 실을 알림 상태 — 토큰·Chat ID 값 자체는 싣지 않는다."""
+        n = getattr(self, "notifier", None)
+        return {
+            "telegram": {
+                "enabled": bool(getattr(self.s, "telegram_enabled", True)),
+                "configured": bool(getattr(n, "configured", False)),
+                "active": bool(getattr(n, "active", False)),
+            }
+        }
+
+    # ── 텔레그램 알림 (실패해도 매매를 막지 않는다) ──────
+    def _display_name(self) -> str:
+        return str(self.s.symbol_name or getattr(self.broker, "name", "") or self.s.symbol or "")
+
+    def _display_symbol(self) -> str:
+        return str(self.s.symbol or getattr(self.broker, "symbol", "") or "")
+
+    def _notify(self, method: str, **kw: Any) -> None:
+        """알림 1통 — 알림 쪽 오류가 나도 예외를 밖으로 내보내지 않는다."""
+        n = getattr(self, "notifier", None)
+        if n is None:
+            return
+        try:
+            getattr(n, method)(**kw)
+        except Exception as e:  # noqa: BLE001 — 알림 오류로 매매를 세우지 않는다
+            log.warning("텔레그램 알림 오류(무시): %s", e)
+
+    def _notify_error(self, title: str, detail: str = "") -> None:
+        self._notify("notify_error", title=title, detail=detail)
+
+    def _notify_sell(self, *, code: str, label: str, qty: int, price: float, pnl: int, avg_price: float) -> None:
+        """매도 체결 알림 — 구분 · 종목 · 수량 · 매도가 · 실현손익(원·%)."""
+        pct = ((float(price) / avg_price - 1) * 100) if avg_price > 0 else None
+        partial_pct = float(getattr(self.s, "partial_tp_pct", 3.0) or 3.0)
+        self._notify(
+            "notify_sell",
+            kind=sell_kind_label(code, label, partial_pct=partial_pct),
+            name=self._display_name(),
+            symbol=self._display_symbol(),
+            qty=int(qty),
+            price=price,
+            pnl=pnl,
+            pnl_pct=pct,
+            remaining=int(getattr(self.risk.position, "qty", 0) or 0),
+        )
+
+    def _score_text(self) -> str:
+        """매수 체결 알림에 붙일 스캐너 점수·사유 — 스캐너가 고른 종목일 때만."""
+        res = self.last_scan
+        cand = getattr(res, "winner", None) if res is not None else None
+        if cand is None or str(getattr(cand, "symbol", "")) != self._display_symbol():
+            return ""
+        parts: List[str] = []
+        fs = getattr(cand, "factor_score", None)
+        if fs is not None:
+            parts.append(f"팩터 {float(fs):.0f}점")
+        if getattr(cand, "bonus", 0):
+            parts.append(f"수급 +{float(cand.bonus):.1f}")
+        if getattr(cand, "volume_bonus", 0):
+            parts.append(f"거래량 3배↑ 양봉 +{float(cand.volume_bonus):.0f}")
+        total = getattr(cand, "total_score", None)
+        text = " + ".join(parts)
+        if parts and total is not None:
+            text += f" = {float(total):.1f}점"
+        elif not text and total is not None:
+            text = f"{float(total):.1f}점"
+        reason = str(getattr(cand, "reason", "") or "").strip()
+        if reason:
+            if len(reason) > 160:
+                reason = reason[:159] + "…"
+            text = (text + " · " if text else "") + reason
+        return text
 
     def window_state(self, now: Optional[datetime] = None) -> Dict[str, Any]:
         """status.json 에 실을 집중 매수 시간대 상태 — 지금 신규 매수가 되는 시간인지까지."""
@@ -625,13 +704,29 @@ class Engine:
         # 킬스위치(일일 손실)
         if self.risk.check_daily_loss(self.broker.equity(price)):
             self.log_trade({"side": "KILL", "price": price, "qty": 0, "reason": "일일 손실 한도 도달"})
+            self._notify_error(
+                "킬스위치 작동 — 일일 손실 한도 도달",
+                f"신규 매수 정지 · 오늘 손익 {self.risk.day_pnl_pct(self.broker.equity(price)):+.2f}%"
+                + (f" · 보유 {int(pos['qty'])}주 청산" if pos["qty"] > 0 else ""),
+            )
             if pos["qty"] > 0:
-                res = self.broker.sell(price, int(pos["qty"]), "KILL")
+                kill_qty = int(pos["qty"])
+                kill_avg = float(pos.get("avg_price") or 0.0)
+                res = self.broker.sell(price, kill_qty, "KILL")
                 if res.get("ok"):
-                    self.risk.note_sell(res["filled_price"], int(pos["qty"]), "KILL")
-                    actions.append({"action": "SELL", "reason": "킬스위치 청산", "price": res["filled_price"]})
-                    self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": pos["qty"],
-                                    "reason": "킬스위치 청산"})
+                    pnl = self.risk.note_sell(res["filled_price"], kill_qty, "KILL")
+                    actions.append({"action": "SELL", "reason": "킬스위치 청산", "code": "KILL",
+                                    "price": res["filled_price"], "qty": kill_qty, "pnl": pnl})
+                    self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": kill_qty,
+                                    "reason": "킬스위치 청산", "code": "KILL", "pnl": pnl})
+                    self._notify_sell(code="KILL", label="킬스위치 청산", qty=kill_qty,
+                                      price=res["filled_price"], pnl=pnl, avg_price=kill_avg)
+                else:
+                    actions.append({"action": "ERROR", "code": "KILL", "reason": res.get("error", "")})
+                    self._notify_error(
+                        "매도 주문 실패 — 킬스위치 청산",
+                        f"{self._display_name()}({self._display_symbol()}) {kill_qty}주 · {res.get('error', '')}",
+                    )
 
         # 청산 판단 — 집중 매수 시간대와 무관하게 장중 내내 돈다
         if pos["qty"] > 0 and not self.risk.halted:
@@ -663,13 +758,25 @@ class Engine:
                     reason = ("CLOSE", price, "장 마감 전 정리")
                 if reason:
                     code, px, label = reason
-                    res = self.broker.sell(px, int(pos["qty"]), code)
+                    sell_qty = int(pos["qty"])
+                    sell_avg = float(pos.get("avg_price") or 0.0)
+                    res = self.broker.sell(px, sell_qty, code)
                     if res.get("ok"):
-                        pnl = self.risk.note_sell(res["filled_price"], int(pos["qty"]), code)
+                        pnl = self.risk.note_sell(res["filled_price"], sell_qty, code)
                         self.entry_time = None
-                        actions.append({"action": "SELL", "reason": label, "price": res["filled_price"], "pnl": pnl})
-                        self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": pos["qty"],
-                                        "reason": label, "pnl": pnl})
+                        actions.append({"action": "SELL", "reason": label, "code": code,
+                                        "price": res["filled_price"], "qty": sell_qty, "pnl": pnl})
+                        self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": sell_qty,
+                                        "reason": label, "code": code, "pnl": pnl})
+                        self._notify_sell(code=code, label=label, qty=sell_qty,
+                                          price=res["filled_price"], pnl=pnl, avg_price=sell_avg)
+                    else:
+                        actions.append({"action": "ERROR", "code": code, "reason": res.get("error", "")})
+                        self._notify_error(
+                            "매도 주문 실패",
+                            f"{label} · {self._display_name()}({self._display_symbol()}) "
+                            f"{sell_qty}주 · {res.get('error', '')}",
+                        )
                     pos = self.broker.position()
 
         # 진입 판단 — 집중 매수 시간대(기본 09:05~10:30) 밖이면 '신규 매수'만 보류한다.
@@ -742,8 +849,16 @@ class Engine:
                         actions.append({"action": "BUY", "level": level.n, "price": res["filled_price"], "qty": qty})
                         self.log_trade({"side": "BUY", "price": res["filled_price"], "qty": qty,
                                         "level": level.n, "reason": f"{level.n}차 분할매수{note}"})
+                        self._notify("notify_buy", name=self._display_name(), symbol=self._display_symbol(),
+                                     qty=qty, price=res["filled_price"], reason=f"{level.n}차 분할매수{note}",
+                                     score=self._score_text())
                     else:
                         actions.append({"action": "ERROR", "level": level.n, "reason": res.get("error", "")})
+                        self._notify_error(
+                            "매수 주문 실패",
+                            f"{level.n}차 분할매수 · {self._display_name()}({self._display_symbol()}) "
+                            f"{qty}주 @ {won_text(level.price)} · {res.get('error', '')}",
+                        )
                     break   # 한 사이클에는 한 칸만
 
         snap = self.write_status(price, now)
@@ -769,16 +884,23 @@ class Engine:
             return False
         pct = float(getattr(self.risk.limits, "partial_tp_pct", 3.0))
         label = f"[PARTIAL_TP] 1차 분할 익절 (+{pct:.1f}% 절반)"
+        avg_before = float(self.risk.position.avg_price or 0.0)
         res = self.broker.sell(price, half, "PARTIAL_TP")
         if not res.get("ok"):
             log.warning("[PARTIAL_TP] 분할 매도 실패 — 다음 주기에 다시 시도: %s", res.get("error", ""))
             actions.append({"action": "ERROR", "code": "PARTIAL_TP", "reason": res.get("error", "")})
+            self._notify_error(
+                "분할 매도 실패",
+                f"{self._display_name()}({self._display_symbol()}) {half}주 · {res.get('error', '')}",
+            )
             return False
         pnl = self.risk.note_partial_sell(res["filled_price"], half, "PARTIAL_TP")
         actions.append({"action": "SELL", "reason": label, "code": "PARTIAL_TP",
                         "price": res["filled_price"], "qty": half, "pnl": pnl})
         self.log_trade({"side": "SELL", "price": res["filled_price"], "qty": half,
                         "reason": label, "code": "PARTIAL_TP", "pnl": pnl})
+        self._notify_sell(code="PARTIAL_TP", label=label, qty=half,
+                          price=res["filled_price"], pnl=pnl, avg_price=avg_before)
         log.info("%s %d주 @ %.0f · 남은 %d주는 트레일링·본전 보호로", label, half,
                  res["filled_price"], self.risk.position.qty)
         return True
@@ -804,7 +926,8 @@ def build_engine(settings, demo: bool = False) -> Engine:
     보유가 없을 때 관심종목을 훑어 팩터 1등 종목으로 진입한다.
     """
     broker: Broker
-    if demo or not settings.has_credentials:
+    virtual = bool(demo or not settings.has_credentials)
+    if virtual:
         broker = DemoBroker(cash=max(settings.daily_limit_krw, 1_000_000),
                             base_price=float(settings.base_price or 26_000),
                             symbol=settings.symbol, name=settings.symbol_name)
@@ -836,4 +959,15 @@ def build_engine(settings, demo: bool = False) -> Engine:
         scanner = build_scanner(settings, broker, demo=demo, guards=guards)
     else:
         guards = build_guards(settings, demo=demo or not settings.has_credentials)
-    return Engine(broker, settings, state_dir=Path(settings.state_dir), scanner=scanner, guards=guards)
+
+    # 텔레그램 알림 — 실제 시세·계좌로 도는 봇에만 붙인다(가상 데모에서는 보내지 않는다).
+    # 토큰·Chat ID 가 비어 있으면 active=False 로 조용히 꺼진다.
+    notifier = None
+    if not virtual:
+        try:
+            from .notifier import notifier_from_settings
+        except ImportError:  # pragma: no cover
+            from notifier import notifier_from_settings
+        notifier = notifier_from_settings(settings)
+    return Engine(broker, settings, state_dir=Path(settings.state_dir), scanner=scanner, guards=guards,
+                  notifier=notifier)
