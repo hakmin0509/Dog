@@ -96,7 +96,7 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
         print("   ※ 오프라인 가상 시세입니다(실제 시세·수익 예측 아님). 같은 종목코드는 언제나 같은 결과가 나옵니다.")
     guards_note = "DART 연동" if s.dart_api_key else "수동 목록만"
     print("   필터: "
-          f"추세 {'켜짐' if s.trend_filter_enabled else '꺼짐'}{trend_mode_label(s.trend_mode, s.trend_ma_short, s.trend_ma_mid, s.trend_ma_long)} · "
+          f"추세 {'켜짐' if s.trend_filter_enabled else '꺼짐'}({trend_mode_label(s.trend_mode, s.trend_ma_short, s.trend_ma_mid, s.trend_ma_long)}) · "
           f"거래량 {'켜짐' if s.volume_filter_enabled else '꺼짐'}(×{s.volume_surge_ratio:.2f}) · "
           f"팩터 {'켜짐' if s.qlib_factor_enabled else '꺼짐'}({s.qlib_min_score:.0f}점)")
     print("   안전장치: "
