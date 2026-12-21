@@ -8,9 +8,10 @@
 
 한 종목당 판단 순서 (요구사항 ①~④)
   ① 현재가 ≤ 1회 주문 한도(PER_ORDER_KRW) — 1주라도 살 수 있어야 후보. 넘으면 `price_over` 로 제외.
-  ② 상승 추세 필터 — 현재가 > 20일선 > 60일선(가능하면 150일선 위). `filters.evaluate_trend`.
-  ③ 거래량 급증 필터 — 오늘 거래량(장중이면 환산) ≥ 20일 평균 × 1.3. `filters.evaluate_volume`.
-  ④ qlib 팩터 점수 0~100 — 모멘텀 40 · 효율 30 · 레인지 30. `filters.factor_score`.
+  ② 상승 추세 필터 — 기본(TREND_MODE=above_short_mid)은 현재가 > 20일선 그리고 현재가 > 60일선
+     (TREND_MODE=strict 면 현재가 > 20일선 > 60일선 + 150일선 위). `filters.evaluate_trend`.
+  ③ 거래량 급증 필터 — 오늘 거래량(장중이면 환산) ≥ 20일 평균 × 1.1. `filters.evaluate_volume`.
+  ④ qlib 팩터 점수 0~100 — 모멘텀 40 · 효율 30 · 레인지 30, 기준 50점. `filters.factor_score`.
   ②③④ 를 모두 통과한 종목만 후보가 되고, 그중 ④ 점수가 가장 높은 종목이 1등(winner)이다.
   (②③④ 의 판정 로직은 `filters.py` 한 곳에만 있다 — 스캐너는 그것을 종목마다 부르는 역할만 한다.)
   ⑤ 안전장치(`guards.py`) — DART 악재 공시·거래정지·공매도 경고면 제외하고, 외국인·기관 순매수면
@@ -426,8 +427,9 @@ class Scanner:
         trend_enabled: bool = True,
         volume_enabled: bool = True,
         factor_enabled: bool = True,
-        volume_surge_ratio: float = 1.3,
-        factor_min_score: float = 55.0,
+        volume_surge_ratio: float = 1.1,
+        factor_min_score: float = 50.0,
+        trend_mode: str = "above_short_mid",
         lookback: int = 20,
         ma_short: int = 20,
         ma_mid: int = 60,
@@ -451,6 +453,7 @@ class Scanner:
         self.factor_enabled = bool(factor_enabled)
         self.volume_surge_ratio = float(volume_surge_ratio)
         self.factor_min_score = float(factor_min_score)
+        self.trend_mode = str(trend_mode or "above_short_mid")
         self.lookback = int(lookback)
         self.ma_short = int(ma_short)
         self.ma_mid = int(ma_mid)
@@ -521,6 +524,7 @@ class Scanner:
             ma_short=self.ma_short,
             ma_mid=self.ma_mid,
             ma_long=self.ma_long,
+            trend_mode=self.trend_mode,
             now=now,
         )
         cand.decision = decision
@@ -732,8 +736,9 @@ def build_scanner(settings, broker: Any = None, *, demo: bool = False,
         trend_enabled=bool(getattr(settings, "trend_filter_enabled", True)),
         volume_enabled=bool(getattr(settings, "volume_filter_enabled", True)),
         factor_enabled=bool(getattr(settings, "qlib_factor_enabled", True)),
-        volume_surge_ratio=float(getattr(settings, "volume_surge_ratio", 1.3)),
-        factor_min_score=float(getattr(settings, "qlib_factor_min_score", getattr(settings, "qlib_min_score", 55.0))),
+        volume_surge_ratio=float(getattr(settings, "volume_surge_ratio", 1.1)),
+        factor_min_score=float(getattr(settings, "qlib_factor_min_score", getattr(settings, "qlib_min_score", 50.0))),
+        trend_mode=str(getattr(settings, "trend_mode", "above_short_mid") or "above_short_mid"),
         lookback=int(getattr(settings, "volume_lookback_days", 20)),
         ma_short=int(getattr(settings, "trend_ma_short", 20)),
         ma_mid=int(getattr(settings, "trend_ma_mid", 60)),

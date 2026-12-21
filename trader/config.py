@@ -16,10 +16,26 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 try:  # 관심종목 타입·기본값 (scanner 는 filters 만 의존한다 — 순환 없음)
-    from .filters import DEFAULT_BUY_WINDOW_END, DEFAULT_BUY_WINDOW_START, format_hhmm, parse_hhmm
+    from .filters import (
+        DEFAULT_BUY_WINDOW_END,
+        DEFAULT_BUY_WINDOW_START,
+        DEFAULT_TREND_MODE,
+        format_hhmm,
+        normalize_trend_mode,
+        parse_hhmm,
+        trend_mode_label,
+    )
     from .scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
 except ImportError:  # pragma: no cover - 단독 실행 경로(python bot.py)
-    from filters import DEFAULT_BUY_WINDOW_END, DEFAULT_BUY_WINDOW_START, format_hhmm, parse_hhmm
+    from filters import (
+        DEFAULT_BUY_WINDOW_END,
+        DEFAULT_BUY_WINDOW_START,
+        DEFAULT_TREND_MODE,
+        format_hhmm,
+        normalize_trend_mode,
+        parse_hhmm,
+        trend_mode_label,
+    )
     from scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
 
 TRUTHY = {"1", "true", "yes", "on", "y", "t"}
@@ -138,19 +154,20 @@ class Settings:
     pullback_pct: float = 1.0
 
     # ── 진입 필터 (상승 추세 · 거래량 급증) ────────────
-    trend_filter_enabled: bool = True    # 이평선 정배열일 때만 신규 진입
+    trend_filter_enabled: bool = True    # 상승 추세일 때만 신규 진입
+    trend_mode: str = DEFAULT_TREND_MODE  # strict(정배열) | above_short_mid(현재가>20·60일선) | short(20일선)
     volume_filter_enabled: bool = True   # 20일 평균 대비 거래량 급증일 때만 진입
-    volume_surge_ratio: float = 1.3      # 거래량 배수 기준
+    volume_surge_ratio: float = 1.1     # 거래량 배수 기준 (2026-12-21 1.3 → 1.1 완화)
     volume_lookback_days: int = 20       # 거래량 평균 기간
     trend_ma_short: int = 20
     trend_ma_mid: int = 60
     trend_ma_long: int = 150
     qlib_factor_enabled: bool = True     # qlib Alpha158 경량 팩터 점수
-    qlib_min_score: float = 55.0         # 이 점수 미만이면 진입 금지 (0~100)
+    qlib_min_score: float = 50.0         # 이 점수 미만이면 진입 금지 (0~100, 2026-12-21 55 → 50 완화)
     filter_cache_seconds: float = 300.0  # 일봉 재조회 간격(초)
 
     # ── 집중 매수 시간대 (신규 진입 전용) ─────────────
-    # 장 초반 변동성이 큰 09:00~09:05 를 피하고 09:05~10:30(KST) 에만 신규 매수(진입)를 허용한다.
+    # 장 초반 변동성이 큰 09:00~09:05 를 피하고 09:05~11:30(KST) 에만 신규 매수(진입)를 허용한다.
     # 이 필터는 신규 매수에만 적용된다 — 보유 종목의 손절·본전 보호·+3% 절반 익절·트레일링·
     # 장 마감 청산은 시간대와 무관하게 장중 내내 계속 돈다.
     buy_window_enabled: bool = True
@@ -274,9 +291,13 @@ class Settings:
         if not self.trend_filter_enabled and not self.volume_filter_enabled and not self.qlib_factor_enabled:
             w.append("상승 추세·거래량·팩터 필터가 모두 꺼져 있습니다. 하락 추세·한산한 장에서도 진입합니다.")
         if self.volume_filter_enabled and self.volume_surge_ratio < 1.0:
-            w.append("거래량 배수가 1.0 미만입니다. 평균보다 적은 거래량도 통과하니 1.3 이상을 권합니다.")
+            w.append("거래량 배수가 1.0 미만입니다. 평균보다 적은 거래량도 통과하니 1.1 이상을 권합니다.")
         if self.qlib_factor_enabled and not (0 <= self.qlib_min_score <= 100):
-            w.append("팩터 기준 점수가 0~100 밖입니다. 55점 정도를 권합니다.")
+            w.append("팩터 기준 점수가 0~100 밖입니다. 50점 정도를 권합니다.")
+        if self.trend_mode not in ("strict", "above_short_mid", "short"):
+            w.append("추세 필터 강도(TREND_MODE)는 strict · above_short_mid · short 중 하나여야 합니다. "
+                     "above_short_mid 로 맞춥니다.")
+            self.trend_mode = DEFAULT_TREND_MODE
         if self.trend_ma_short >= self.trend_ma_mid:
             w.append("단기선이 중기선보다 길거나 같습니다. 20일·60일처럼 단기를 짧게 두세요.")
         if self.scanner_enabled and not self.watchlist:
@@ -305,9 +326,9 @@ class Settings:
                 w.append("집중 매수 시간대(BUY_WINDOW_START·BUY_WINDOW_END)는 '09:05' 같은 HH:MM 형식이어야 합니다.")
             elif w_start > w_end:
                 w.append("집중 매수 시간대 시작(BUY_WINDOW_START)이 끝(BUY_WINDOW_END)보다 늦습니다. "
-                         "09:05~10:30 처럼 시작 ≤ 끝으로 두세요.")
+                         "09:05~11:30 처럼 시작 ≤ 끝으로 두세요.")
             elif w_start == w_end:
-                w.append("집중 매수 시간대 시작과 끝이 같아 그 1분에만 신규 매수가 됩니다. 09:05~10:30 정도를 권합니다.")
+                w.append("집중 매수 시간대 시작과 끝이 같아 그 1분에만 신규 매수가 됩니다. 09:05~11:30 정도를 권합니다.")
         if self.supply_filter_enabled and self.supply_bonus_points <= 0:
             w.append("수급 필터가 켜져 있는데 가산점이 0점입니다. 외국인·기관 순매수를 순위에 반영하지 않습니다.")
         if self.supply_filter_enabled and self.supply_lookback_days < 1:
@@ -334,9 +355,7 @@ class Settings:
 
     def summary(self) -> List[Tuple[str, str]]:
         """화면·로그에 보여 줄 (항목, 값) 목록 — 비밀은 마스킹."""
-        ma_chain = f"{self.trend_ma_short}일 > {self.trend_ma_mid}일"
-        if self.trend_ma_long:
-            ma_chain += f" + {self.trend_ma_long}일 위"
+        ma_chain = trend_mode_label(self.trend_mode, self.trend_ma_short, self.trend_ma_mid, self.trend_ma_long)
         return [
             ("TOSS_CLIENT_ID", mask(self.client_id)),
             ("TOSS_CLIENT_SECRET", "설정됨(***)" if self.client_secret else "(없음)"),
@@ -351,7 +370,7 @@ class Settings:
             ("일일 손실 한도", f"-{self.daily_loss_limit_pct:.1f}%"),
             ("상승 추세 필터", f"{str(self.trend_filter_enabled).lower()} ({ma_chain})"),
             ("거래량 급증 필터", f"{str(self.volume_filter_enabled).lower()} "
-                          f"({self.volume_lookback_days}일 평균 × {self.volume_surge_ratio:.1f})"),
+                          f"({self.volume_lookback_days}일 평균 × {self.volume_surge_ratio:.2f})"),
             ("qlib 팩터 점수", f"{str(self.qlib_factor_enabled).lower()} "
                           f"({self.qlib_min_score:.0f}점 이상 · 모멘텀40·효율30·레인지30)"),
             ("집중 매수 시간대", self.buy_window_summary()),
@@ -482,14 +501,15 @@ class Settings:
             breakout_k=_float(get("BREAKOUT_K"), 0.5),
             pullback_pct=_float(get("PULLBACK_PCT"), 1.0),
             trend_filter_enabled=_bool(get("TREND_FILTER_ENABLED"), True),
+            trend_mode=normalize_trend_mode(get("TREND_MODE"), DEFAULT_TREND_MODE),
             volume_filter_enabled=_bool(get("VOLUME_FILTER_ENABLED"), True),
-            volume_surge_ratio=max(0.1, _float(get("VOLUME_SURGE_RATIO"), 1.3)),
+            volume_surge_ratio=max(0.1, _float(get("VOLUME_SURGE_RATIO"), 1.1)),
             volume_lookback_days=max(2, _int(get("VOLUME_LOOKBACK_DAYS"), 20)),
             trend_ma_short=max(2, _int(get("TREND_MA_SHORT"), 20)),
             trend_ma_mid=max(3, _int(get("TREND_MA_MID"), 60)),
             trend_ma_long=max(0, _int(get("TREND_MA_LONG"), 150)),
             qlib_factor_enabled=_bool(get("QLIB_FACTOR_ENABLED"), True),
-            qlib_min_score=min(100.0, max(0.0, _float(get("QLIB_MIN_SCORE"), 55.0))),
+            qlib_min_score=min(100.0, max(0.0, _float(get("QLIB_MIN_SCORE"), 50.0))),
             filter_cache_seconds=max(0.0, _float(get("FILTER_CACHE_SECONDS"), 300.0)),
             buy_window_enabled=_bool(get("BUY_WINDOW_ENABLED"), True),
             buy_window_start=_hhmm(get("BUY_WINDOW_START"), DEFAULT_BUY_WINDOW_START),

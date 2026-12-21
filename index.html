@@ -918,21 +918,21 @@
               <p class="lead" style="margin-bottom:10px">사기 전에 자리를 봅니다. 세 필터를 모두 통과하고 <b>집중 매수 시간대</b> 안일 때만 신규 진입하며, <b>청산은 막지 않습니다</b>.</p>
 
               <div class="switchrow">
-                <div><div class="t">상승 추세 필터 (이평선 정배열)</div><div class="d">현재가 &gt; <b>20일선</b> &gt; <b>60일선</b>(·150일선 위)일 때만 진입 — 역배열·하락 구간을 거릅니다</div></div>
+                <div><div class="t">상승 추세 필터</div><div class="d">현재가 &gt; <b>20일선</b> 그리고 현재가 &gt; <b>60일선</b>일 때만 진입 — 둘 중 하나 아래면 거릅니다 (정배열·150일선은 요구 안 함)</div></div>
                 <label class="sw"><input type="checkbox" id="f-trend" aria-label="상승 추세 필터"><span></span></label>
               </div>
 
               <div class="switchrow">
-                <div><div class="t">거래량 급증 필터</div><div class="d">20일 평균 거래량의 <b id="volRatioLabel">1.3</b>배 이상일 때만 진입 — 거래량 없는 가짜 돌파를 거릅니다</div></div>
+                <div><div class="t">거래량 급증 필터</div><div class="d">20일 평균 거래량의 <b id="volRatioLabel">1.1</b>배 이상일 때만 진입 — 거래량 없는 가짜 돌파를 거릅니다</div></div>
                 <label class="sw"><input type="checkbox" id="f-vol" aria-label="거래량 급증 필터"><span></span></label>
               </div>
               <div class="field" id="volWrap">
-                <div class="lab">20일 평균 대비 배수 <span class="v" id="volRatioVal">1.3배</span></div>
+                <div class="lab">20일 평균 대비 배수 <span class="v" id="volRatioVal">1.1배</span></div>
                 <input type="range" id="f-volratio" min="1" max="3" step="0.1" aria-label="거래량 급증 배수">
               </div>
 
               <div class="switchrow">
-                <div><div class="t">qlib 팩터 점수 <span class="badge acc" style="font-size:9px">Alpha158 경량</span></div><div class="d">모멘텀(5·20일) 40 · 변동성 대비 효율 30 · 20일 레인지 위치 30 = 100점 중 <b id="qlibMinLabel">55</b>점 이상일 때만 진입</div></div>
+                <div><div class="t">qlib 팩터 점수 <span class="badge acc" style="font-size:9px">Alpha158 경량</span></div><div class="d">모멘텀(5·20일) 40 · 변동성 대비 효율 30 · 20일 레인지 위치 30 = 100점 중 <b id="qlibMinLabel">50</b>점 이상일 때만 진입</div></div>
                 <label class="sw"><input type="checkbox" id="f-qlib" aria-label="qlib 팩터 점수 필터"><span></span></label>
               </div>
               <div class="field" id="qlibWrap">
@@ -941,14 +941,14 @@
               </div>
 
               <div class="switchrow">
-                <div><div class="t">집중 매수 시간대 <span class="badge acc" style="font-size:9px" id="buyWinBadge">09:05~10:30</span></div><div class="d">장 초반 09:00~09:05 변동성을 피하고 <b id="buyWinDesc">09:05~10:30</b> 에만 <b>신규 매수</b> — 손절·본전 보호·+3% 절반 익절·트레일링·장 마감 청산은 10:30 이후에도 그대로</div></div>
+                <div><div class="t">집중 매수 시간대 <span class="badge acc" style="font-size:9px" id="buyWinBadge">09:05~11:30</span></div><div class="d">장 초반 09:00~09:05 변동성을 피하고 <b id="buyWinDesc">09:05~11:30</b> 에만 <b>신규 매수</b> — 손절·본전 보호·+3% 절반 익절·트레일링·장 마감 청산은 11:30 이후에도 그대로</div></div>
                 <label class="sw"><input type="checkbox" id="f-buywin" aria-label="집중 매수 시간대"><span></span></label>
               </div>
               <div class="field" id="buyWinWrap">
-                <div class="lab">신규 매수 허용 시간 (KST) <span class="v" id="buyWinRange">09:05~10:30</span></div>
+                <div class="lab">신규 매수 허용 시간 (KST) <span class="v" id="buyWinRange">09:05~11:30</span></div>
                 <div style="display:flex;gap:8px">
                   <div class="inp sm" style="flex:1"><input id="f-buywin-start" type="time" value="09:05" aria-label="집중 매수 시작 시간"></div>
-                  <div class="inp sm" style="flex:1"><input id="f-buywin-end" type="time" value="10:30" aria-label="집중 매수 끝 시간"></div>
+                  <div class="inp sm" style="flex:1"><input id="f-buywin-end" type="time" value="11:30" aria-label="집중 매수 끝 시간"></div>
                 </div>
                 <p class="hint">이 시간대 밖에서는 <b>신규 매수만</b> 보류합니다(<span class="mono">BUY_WINDOW_ENABLED</span> · 상태/일지 <span class="mono">FILTER</span> · <span class="mono">time_fail</span>). 보유 종목의 청산은 장중 내내 돕니다.</p>
               </div>
@@ -1502,12 +1502,12 @@ var S = {
   maxOrder: num(lsGet('maxOrder',50000),50000),
   trendFilter: lsGet('trendFilter','1') === '1',
   volFilter: lsGet('volFilter','1') === '1',
-  volRatio: num(lsGet('volRatio',1.3),1.3),
+  volRatio: num(lsGet('volRatioV2',1.1),1.1),
   qlibFactor: lsGet('qlibFactor','1') === '1',
-  qlibMin: num(lsGet('qlibMin',55),55),
+  qlibMin: num(lsGet('qlibMinV2',50),50),
   buyWindow: lsGet('buyWindow','1') === '1',
   buyStart: /^\d{2}:\d{2}$/.test(lsGet('buyStart','09:05')) ? lsGet('buyStart','09:05') : '09:05',
-  buyEnd: /^\d{2}:\d{2}$/.test(lsGet('buyEnd','10:30')) ? lsGet('buyEnd','10:30') : '10:30',
+  buyEnd: /^\d{2}:\d{2}$/.test(lsGet('buyEndV2','11:30')) ? lsGet('buyEndV2','11:30') : '11:30',
   supplyFilter: lsGet('supplyFilter','1') === '1',
   supplyBonus: num(lsGet('supplyBonus',8),8),
   vol3Bonus: lsGet('vol3Bonus','1') === '1',
@@ -1626,7 +1626,7 @@ function save(){
   lsSet('be', S.be?'1':'0'); lsSet('beTrig', S.beTrig); lsSet('beBuf', S.beBuf);
   lsSet('maxOrder', S.maxOrder); lsSet('dailyLoss', S.dailyLoss);
   lsSet('trendFilter', S.trendFilter?'1':'0'); lsSet('volFilter', S.volFilter?'1':'0');
-  lsSet('volRatio', S.volRatio); lsSet('qlibFactor', S.qlibFactor?'1':'0'); lsSet('qlibMin', S.qlibMin);
+  lsSet('volRatioV2', S.volRatio); lsSet('qlibFactor', S.qlibFactor?'1':'0'); lsSet('qlibMinV2', S.qlibMin);
   lsSet('supplyFilter', S.supplyFilter?'1':'0'); lsSet('supplyBonus', S.supplyBonus);
   lsSet('vol3Bonus', S.vol3Bonus?'1':'0'); lsSet('vol3Pts', S.vol3Pts);
   lsSet('shortsAvoid', S.shortsAvoid?'1':'0'); lsSet('shortsMax', S.shortsMax); lsSet('shortsList', S.shortsList);
@@ -1661,7 +1661,7 @@ function roundTick(p, mode){
 function stratOf(key){ return STRATS[key] || STRATS.simons; }
 
 /* ── 진입 필터 (파이썬 trader/filters.py 와 같은 규칙) ───────
-   ① 이평 정배열(20일 > 60일 · 현재가 > 20일선)
+   ① 이평 위(현재가 > 20일선 · 현재가 > 60일선, 2026-12-21 완화 — 정배열 요구 안 함)
    ② 거래량 20일 평균 × VOLUME_SURGE_RATIO
    ③ qlib Alpha158 경량 팩터 점수(0~100) ≥ 기준
    셋 다 통과해야 진입한다. 데이터가 모자라면 그 항목은 보류(통과). */
@@ -1723,7 +1723,7 @@ function gateDay(openPx, hist, histHighs, histLows, dayVolume, histVols, cfg){
   if (cfg.trend){
     var series = hist.concat([openPx]);
     var maS = avgTail(series, FILTER_MA_SHORT), maM = avgTail(series, FILTER_MA_MID);
-    if (maM !== null){ if (!(openPx > maS && maS > maM)) fails.push('trend'); }
+    if (maM !== null){ if (!(openPx > maS && openPx > maM)) fails.push('trend'); }
     else if (maS !== null){ if (!(openPx > maS)) fails.push('trend'); }
   }
   if (cfg.volume){
@@ -2262,7 +2262,7 @@ function scanMetrics(item){
   price = Math.max(ts, Math.round(price / ts) * ts);
 
   var ma20 = avgOf(closes, n - 20, n), ma60 = avgOf(closes, n - 60, n);
-  var trendOk = price > ma20 && ma20 > ma60;
+  var trendOk = price > ma20 && price > ma60;
 
   var avgVol = avgOf(vols, n - 21, n - 1);
   var ratio = avgVol > 0 ? vols[n - 1] / avgVol : null;
@@ -3111,7 +3111,7 @@ function renderRisk(){
     ['하루 투입 한도', won(S.daily)],
     ['일일 손실 킬스위치', '−' + S.dailyLoss.toFixed(1) + '%'],
     ['급락 감지', '−' + S.crash.toFixed(1) + '% / ' + S.crashWin + '분 → 10분 매수 금지'],
-    ['상승 추세 필터', S.trendFilter ? '20일선 > 60일선 위' : '꺼짐'],
+    ['상승 추세 필터', S.trendFilter ? '현재가 > 20일선 · 60일선' : '꺼짐'],
     ['거래량 급증 필터', S.volFilter ? '20일 평균 × ' + S.volRatio.toFixed(1) : '꺼짐'],
     ['qlib 팩터 점수', S.qlibFactor ? S.qlibMin + '점 이상' : '꺼짐'],
     ['집중 매수 시간대', S.buyWindow ? S.buyStart + '~' + S.buyEnd + ' 신규 매수만' : '꺼짐'],
@@ -3170,8 +3170,9 @@ function envText(){
     'BREAKOUT_K=0.5',
     'PULLBACK_PCT=1.0',
     '',
-    '# ── 진입 필터 ① 상승 추세 (이평선 정배열) ──',
+    '# ── 진입 필터 ① 상승 추세 (현재가 > 20일선 · 60일선) ──',
     'TREND_FILTER_ENABLED=' + (S.trendFilter ? 'true' : 'false'),
+    'TREND_MODE=above_short_mid',
     'TREND_MA_SHORT=20',
     'TREND_MA_MID=60',
     'TREND_MA_LONG=150',
@@ -3189,7 +3190,7 @@ function envText(){
     'FILTER_CACHE_SECONDS=300',
     '',
     '# ── 집중 매수 시간대 (신규 진입 전용 · 청산은 장중 내내) ──',
-    '# 09:05~10:30 밖에는 신규 매수만 보류(FILTER · time_fail). 손절·익절·트레일링·장마감 청산은 그대로',
+    '# 09:05~11:30 밖에는 신규 매수만 보류(FILTER · time_fail). 손절·익절·트레일링·장마감 청산은 그대로',
     'BUY_WINDOW_ENABLED=' + (S.buyWindow ? 'true' : 'false'),
     'BUY_WINDOW_START=' + S.buyStart,
     'BUY_WINDOW_END=' + S.buyEnd,
@@ -4372,7 +4373,7 @@ function bind(){
   });
   ['f-buywin-start', 'f-buywin-end'].forEach(function(id){
     $(id).addEventListener('change', function(){
-      var v = /^\d{2}:\d{2}$/.test(this.value) ? this.value : (id === 'f-buywin-start' ? '09:05' : '10:30');
+      var v = /^\d{2}:\d{2}$/.test(this.value) ? this.value : (id === 'f-buywin-start' ? '09:05' : '11:30');
       if (id === 'f-buywin-start') S.buyStart = v; else S.buyEnd = v;
       if (S.buyStart > S.buyEnd){
         if (id === 'f-buywin-start') S.buyEnd = S.buyStart; else S.buyStart = S.buyEnd;

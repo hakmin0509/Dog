@@ -29,6 +29,7 @@ try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
     from .config import Settings, mask
     from .econcal import calendar_lines as econcal_lines
     from .engine import Engine, build_engine, is_market_open
+    from .filters import trend_mode_label
     from .guards import build_guards
     from .risk import now_kst
     from .scanner import build_scanner
@@ -38,6 +39,7 @@ except ImportError:  # pragma: no cover - 단독 실행 경로
     from config import Settings, mask
     from econcal import calendar_lines as econcal_lines
     from engine import Engine, build_engine, is_market_open
+    from filters import trend_mode_label
     from guards import build_guards
     from risk import now_kst
     from scanner import build_scanner
@@ -94,8 +96,8 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
         print("   ※ 오프라인 가상 시세입니다(실제 시세·수익 예측 아님). 같은 종목코드는 언제나 같은 결과가 나옵니다.")
     guards_note = "DART 연동" if s.dart_api_key else "수동 목록만"
     print("   필터: "
-          f"추세 {'켜짐' if s.trend_filter_enabled else '꺼짐'} · "
-          f"거래량 {'켜짐' if s.volume_filter_enabled else '꺼짐'}(×{s.volume_surge_ratio:.1f}) · "
+          f"추세 {'켜짐' if s.trend_filter_enabled else '꺼짐'}{trend_mode_label(s.trend_mode, s.trend_ma_short, s.trend_ma_mid, s.trend_ma_long)} · "
+          f"거래량 {'켜짐' if s.volume_filter_enabled else '꺼짐'}(×{s.volume_surge_ratio:.2f}) · "
           f"팩터 {'켜짐' if s.qlib_factor_enabled else '꺼짐'}({s.qlib_min_score:.0f}점)")
     print("   안전장치: "
           f"수급 {'켜짐' if s.supply_filter_enabled else '꺼짐'}(+{s.supply_bonus_points:.0f}점) · "
@@ -470,7 +472,7 @@ def cmd_signal(s: Settings, base_override: Optional[int] = None) -> int:
     if win.blocked:
         print(f"     {win.reason}")
     print(f"   상승 추세 필터 : {'켜짐' if fs['trend_enabled'] else '꺼짐'} "
-          f"({fs['ma_short']}일 > {fs['ma_mid']}일, {fs['ma_long']}일선)")
+          f"({trend_mode_label(fs.get('trend_mode'), fs['ma_short'], fs['ma_mid'], fs['ma_long'])})")
     print(f"   거래량 급증 필터: {'켜짐' if fs['volume_enabled'] else '꺼짐'} "
           f"({fs['lookback']}일 평균 × {fs['volume_surge_ratio']:.1f})")
     print(f"   qlib 팩터 점수 : {'켜짐' if fs['factor_enabled'] else '꺼짐'} "

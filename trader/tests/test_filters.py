@@ -14,6 +14,7 @@ from pathlib import Path
 from trader.config import Settings
 from trader.engine import Engine, PaperBroker
 from trader.filters import (
+    DEFAULT_TREND_MODE,
     KST,
     MarketFilter,
     evaluate,
@@ -117,6 +118,53 @@ class TrendFilterTests(unittest.TestCase):
         down = evaluate_trend(closes, closes[-1] * 0.90, 20, 60)
         self.assertFalse(down["ok"])
         self.assertEqual(down["code"], "trend_short")
+
+    # ── 2026-12-21 완화: TREND_MODE ─────────────────────
+    @staticmethod
+    def _reversed_but_reclaimed():
+        """오래 오르다 꺾인 뒤 반등 — 20일선 < 60일선(역배열)이지만 현재가는 둘 다 위."""
+        up = [20_000 * 1.004 ** i for i in range(120)]
+        down = [up[-1] * 0.993 ** i for i in range(1, 81)]
+        closes = up + down
+        ma_s = moving_average(closes, 20)
+        ma_m = moving_average(closes, 60)
+        return closes, ma_s, ma_m
+
+    def test_above_short_mid_passes_reversed_ma_if_price_above_both(self):
+        closes, ma_s, ma_m = self._reversed_but_reclaimed()
+        self.assertLess(ma_s, ma_m, "테스트 전제: 역배열")
+        price = ma_m * 1.01
+        strict = evaluate_trend(closes, price, 20, 60, 150, mode="strict")
+        self.assertFalse(strict["ok"])
+        loose = evaluate_trend(closes, price, 20, 60, 150, mode="above_short_mid")
+        self.assertTrue(loose["ok"], loose["reason"])
+        self.assertIn("상승 추세", loose["reason"])
+
+    def test_above_short_mid_blocks_below_mid_ma(self):
+        closes, ma_s, ma_m = self._reversed_but_reclaimed()
+        price = (ma_s + ma_m) / 2.0      # 20일선 위지만 60일선 아래
+        d = evaluate_trend(closes, price, 20, 60, 150, mode="above_short_mid")
+        self.assertFalse(d["ok"])
+        self.assertIn("60일선", d["reason"])
+        short = evaluate_trend(closes, price, 20, 60, 150, mode="short")
+        self.assertTrue(short["ok"], short["reason"])
+
+    def test_default_trend_mode_is_relaxed(self):
+        self.assertEqual(DEFAULT_TREND_MODE, "above_short_mid")
+        self.assertEqual(Settings().trend_mode, "above_short_mid")
+        self.assertIn("정배열 요구 안 함", dict(Settings().summary())["상승 추세 필터"])
+
+    def test_trend_mode_env_and_invalid_value(self):
+        d = Path(tempfile.mkdtemp())
+        env = d / ".env"
+        env.write_text("TREND_MODE=strict\n", encoding="utf-8")
+        self.assertEqual(Settings.load(env).trend_mode, "strict")
+        env.write_text("TREND_MODE=bogus\n", encoding="utf-8")
+        s = Settings.load(env)
+        self.assertEqual(s.trend_mode, "above_short_mid")
+        s.validate()
+        self.assertEqual(s.trend_mode, "above_short_mid")
+
 
     def test_too_few_bars_passes_with_note(self):
         d = evaluate_trend([20_000, 20_100], 20_200, 20, 60)
@@ -296,8 +344,8 @@ class FilterConfigTests(unittest.TestCase):
         self.assertTrue(s.trend_filter_enabled)
         self.assertTrue(s.volume_filter_enabled)
         self.assertTrue(s.qlib_factor_enabled)
-        self.assertAlmostEqual(s.volume_surge_ratio, 1.3)
-        self.assertAlmostEqual(s.qlib_min_score, 55.0)
+        self.assertAlmostEqual(s.volume_surge_ratio, 1.1)
+        self.assertAlmostEqual(s.qlib_min_score, 50.0)
 
     def test_env_keys_are_read(self):
         d = Path(tempfile.mkdtemp())

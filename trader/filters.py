@@ -3,25 +3,28 @@
 세계적 트레이더들이 공통으로 말하는 원칙과, 마이크로소프트 `qlib`(Alpha158)의 팩터
 사고방식에서 **실전에 바로 쓸 수 있는 것만** 뽑아 규칙으로 옮겼다.
 
-1. **상승 추세에서만 산다 (이평선 정배열)** — `TREND_FILTER_ENABLED`
+1. **상승 추세에서만 산다 (이평선 위)** — `TREND_FILTER_ENABLED`
    - 리버모어·오닐·미너비니: 하락 추세에서 사면 아무리 분할해도 물타기만 남는다.
-   - 규칙: 현재가 > 단기선(기본 20일) 이고, 단기선 > 중기선(기본 60일).
-     일봉이 충분히 쌓였으면 장기선(기본 150일) 위인지도 함께 본다.
-   - 역배열(단기선이 중기선 아래) 구간은 **신규 진입을 막는다**. 청산은 막지 않는다.
+   - `TREND_MODE` 로 강도를 고른다.
+       · `above_short_mid` (기본·완화): 현재가 > 20일선 이고 현재가 > 60일선
+         (정배열 20>60·150일선은 요구하지 않는다 — 약세장에서도 단기 상승 종목을 찾는다)
+       · `strict`: 현재가 > 20일선 > 60일선(가능하면 150일선 위) — 정배열까지 요구
+       · `short`: 현재가 > 20일선만
+   - 20일·60일선 아래 구간은 **신규 진입을 막는다**. 청산은 막지 않는다.
 
 2. **거래량이 붙을 때만 산다** — `VOLUME_FILTER_ENABLED`
    - 오닐의 CAN SLIM, '거래량 없는 돌파는 가짜' — 거래량이 없는 상승은 되돌아오기 쉽고,
      횡보장에서 사고팔면 수수료만 쌓인다.
    - 규칙: 오늘 거래량(장중이면 남은 시간만큼 환산)이 최근 20일 평균의
-     `VOLUME_SURGE_RATIO`(기본 1.3)배 이상일 때만 진입.
+     `VOLUME_SURGE_RATIO`(기본 1.1)배 이상일 때만 진입.
 
-3. **팩터 점수 55점 이상** — `QLIB_FACTOR_ENABLED` (qlib Alpha158 경량판)
+3. **팩터 점수 50점 이상** — `QLIB_FACTOR_ENABLED` (qlib Alpha158 경량판)
    - Alpha158 은 158개 팩터를 기계학습으로 섞는다. 여기서는 단타에 바로 쓸 수 있는 3개만
      골라 0~100점으로 합산한다(가중치: 모멘텀 40 · 효율 30 · 레인지 위치 30).
        · 단기 모멘텀 강도 — 5일·20일 수익률 (`ROC5`·`ROC20` 계열)
        · 변동성 대비 수익 효율 — 20일 수익률 ÷ 일간 변동성 (`STD`·`RSQR` 계열의 사고)
        · 20일 고저 레인지 내 현재가 위치 — 상단 돌파권이면 높은 점수 (`RSV` 계열)
-   - `QLIB_MIN_SCORE`(기본 55) 미만이면 진입하지 않는다.
+   - `QLIB_MIN_SCORE`(기본 50) 미만이면 진입하지 않는다.
 
 설계 원칙
 - 데이터가 모자라면 **판단 보류(통과)** 로 두고 그 사실을 숨기지 않는다. 새 종목·첫
@@ -50,12 +53,36 @@ SESSION_MINUTES = SESSION_CLOSE_MIN - SESSION_OPEN_MIN   # 390분
 MIN_SESSION_FRACTION = 0.15
 
 # ── 집중 매수 시간대 (신규 진입 전용) ─────────────────
-# 장 초반 09:00~09:05 의 출렁임을 피하고, 거래가 붙는 09:05~10:30 에만 **신규 매수(진입)** 를
+# 장 초반 09:00~09:05 의 출렁임을 피하고, 거래가 붙는 09:05~11:30 에만 **신규 매수(진입)** 를
 # 허용한다. 이 필터는 진입에만 걸린다 — 손절·본전 보호·+3% 절반 익절·트레일링·장 마감
 # 청산은 엔진의 청산 판단이 먼저 끝나므로 시간대와 무관하게 장중 내내 돈다.
-# 분 단위 포함 범위다: 09:05:00 ~ 10:30:59 허용, 09:04:59 · 10:31:00 차단.
+# 분 단위 포함 범위다: 09:05:00 ~ 11:30:59 허용, 09:04:59 · 11:31:00 차단.
+# 2026-12-21 완화: 10:30 → 11:30 (하루 진입이 0건이던 모의 테스트에서 진입 기회를 넓힘).
 DEFAULT_BUY_WINDOW_START = "09:05"
-DEFAULT_BUY_WINDOW_END = "10:30"
+DEFAULT_BUY_WINDOW_END = "11:30"
+
+# ── 추세 필터 강도 (TREND_MODE) ────────────────────────
+# 2026-12-21 완화: 약세장(52종목 전부 차단)에서 하루 0건이던 진입을 2~4건으로 만들기 위해
+# 기본값을 'above_short_mid'(현재가 > 20일선 · 현재가 > 60일선)로 두었다.
+# 더 엄격하게(정배열 20>60 + 150일선 위) 돌리려면 TREND_MODE=strict, 더 느슨하게는 short.
+DEFAULT_TREND_MODE = "above_short_mid"
+TREND_MODES = ("strict", "above_short_mid", "short")
+
+
+def normalize_trend_mode(value: Optional[str], default: str = DEFAULT_TREND_MODE) -> str:
+    v = str(value or "").strip().lower()
+    return v if v in TREND_MODES else default
+
+
+def trend_mode_label(mode: Optional[str], short: int = 20, mid: int = 60, long: int = 150) -> str:
+    """화면·로그 한 줄 — 추세 필터 강도 설명."""
+    m = normalize_trend_mode(mode)
+    if m == "strict":
+        tail = f" + {int(long)}일 위" if long else ""
+        return f"정배열 {int(short)}일 > {int(mid)}일{tail}"
+    if m == "short":
+        return f"현재가 > {int(short)}일선"
+    return f"현재가 > {int(short)}일선 · {int(mid)}일선 (정배열 요구 안 함)"
 
 # 팩터 가중치 (합 1.0) — qlib Alpha158 을 그대로 옮기지 않고 단타용 3개만 남긴 값
 W_MOMENTUM = 0.40
@@ -103,7 +130,7 @@ def format_hhmm(minutes: int) -> str:
 
 
 def in_buy_window(now: Optional[datetime], start_minutes: int, end_minutes: int) -> bool:
-    """집중 매수 시간대 안인가 — 분 단위 포함(09:05:00 ~ 10:30:59 허용, 10:31:00 차단)."""
+    """집중 매수 시간대 안인가 — 분 단위 포함(09:05:00 ~ 11:30:59 허용, 11:31:00 차단)."""
     now = now or now_kst()
     hm = now.hour * 60 + now.minute
     return int(start_minutes) <= hm <= int(end_minutes)
@@ -178,10 +205,12 @@ def evaluate_trend(
     short: int = 20,
     mid: int = 60,
     long: int = 150,
+    mode: str = "strict",
 ) -> Dict[str, Any]:
     """현재가가 이평선 위에 있고 정배열인지 본다.
 
     closes 는 **오늘 이전** 일봉 종가 목록이어야 한다(오늘은 진행 중이므로 현재가를 쓴다).
+    mode — strict(정배열 20>60 + 150일선 위) | above_short_mid(현재가 > 20일선·60일선) | short(현재가 > 20일선).
     """
     series = [float(c) for c in closes if c and float(c) > 0]
     if price and float(price) > 0:
@@ -217,7 +246,28 @@ def evaluate_trend(
         out.update(ok=True, code="no_data", reason=f"일봉 {len(series)}개 — 추세 판단 보류(통과)")
         return out
 
+    m = normalize_trend_mode(mode, "strict")
     fails: List[str] = []
+    if m == "short":
+        if float(price) <= ma_s:
+            fails.append(f"현재가 {float(price):,.0f} ≤ {short}일선 {ma_s:,.0f}")
+        if fails:
+            out.update(ok=False, code="trend_fail", reason=" · ".join(fails))
+        else:
+            out.update(ok=True, code="pass", reason=f"상승 추세 — 현재가 > {short}일선 {ma_s:,.0f}")
+        return out
+    if m == "above_short_mid":
+        if float(price) <= ma_s:
+            fails.append(f"현재가 {float(price):,.0f} ≤ {short}일선 {ma_s:,.0f}")
+        if float(price) <= ma_m:
+            fails.append(f"현재가 {float(price):,.0f} ≤ {mid}일선 {ma_m:,.0f}")
+        if fails:
+            out.update(ok=False, code="trend_fail", reason=" · ".join(fails))
+        else:
+            out.update(ok=True, code="pass",
+                       reason=f"상승 추세 — 현재가 > {short}일선 {ma_s:,.0f} · {mid}일선 {ma_m:,.0f}")
+        return out
+
     if float(price) <= ma_s:
         fails.append(f"현재가 {float(price):,.0f} < {short}일선 {ma_s:,.0f}")
     if ma_s <= ma_m:
@@ -247,7 +297,7 @@ def volume_ratio(prior_volumes: Sequence[float], today_volume: float, lookback: 
 
 
 # ── 거래량 3배↑ 양봉 가산점 (스캐너 순위 전용) ─────────
-# 진입 필터(거래량 1.3배 등)와 손절 규칙은 그대로 두고, **통과 종목의 순위**만 높인다.
+# 진입 필터(거래량 배수·팩터·추세)와 손절 규칙은 그대로 두고, **통과 종목의 순위**만 높인다.
 # 오늘 거래량(장중이면 환산)이 20일 평균의 3.0배 이상이면서 당일 봉이 양봉(종가 > 시가)이면
 # 팩터 점수에 +6점을 더한다.
 DEFAULT_VOLUME_BONUS_RATIO = 3.0
@@ -315,7 +365,7 @@ def evaluate_volume_bonus(
 
 def evaluate_volume(
     volumes: Sequence[float],
-    ratio: float = 1.3,
+    ratio: float = 1.1,
     lookback: int = 20,
     now: Optional[datetime] = None,
     min_days: int = 5,
@@ -371,7 +421,7 @@ def factor_score(
     candles: Optional[Sequence[Dict[str, Any]]],
     price: float,
     lookback: int = 20,
-    min_score: float = 55.0,
+    min_score: float = 50.0,
 ) -> Dict[str, Any]:
     """0~100점 팩터 점수 — 모멘텀 40% · 변동성 대비 효율 30% · 20일 레인지 위치 30%.
 
@@ -599,12 +649,13 @@ def evaluate(
     trend_enabled: bool = True,
     volume_enabled: bool = True,
     factor_enabled: bool = True,
-    volume_surge_ratio: float = 1.3,
-    factor_min_score: float = 55.0,
+    volume_surge_ratio: float = 1.1,
+    factor_min_score: float = 50.0,
     lookback: int = 20,
     ma_short: int = 20,
     ma_mid: int = 60,
     ma_long: int = 150,
+    trend_mode: str = DEFAULT_TREND_MODE,
     now: Optional[datetime] = None,
 ) -> FilterDecision:
     """일봉과 현재가로 진입 가부를 판단한다(순수 함수 — 네트워크 없음)."""
@@ -616,7 +667,7 @@ def evaluate(
     history = closes[:-1] if closes else []
     today_volume = volumes[-1] if volumes else 0.0
 
-    t = evaluate_trend(history, float(price), ma_short, ma_mid, ma_long) if trend_enabled else {
+    t = evaluate_trend(history, float(price), ma_short, ma_mid, ma_long, trend_mode) if trend_enabled else {
         "ok": True, "code": "pass", "reason": "추세 필터 꺼짐",
         "ma_short": None, "ma_mid": None, "ma_long": None, "bars": 0,
     }
@@ -690,8 +741,9 @@ class MarketFilter:
         trend_enabled: bool = True,
         volume_enabled: bool = True,
         factor_enabled: bool = True,
-        volume_surge_ratio: float = 1.3,
-        factor_min_score: float = 55.0,
+        volume_surge_ratio: float = 1.1,
+        factor_min_score: float = 50.0,
+        trend_mode: str = DEFAULT_TREND_MODE,
         lookback: int = 20,
         ma_short: int = 20,
         ma_mid: int = 60,
@@ -706,6 +758,7 @@ class MarketFilter:
         self.factor_enabled = bool(factor_enabled)
         self.volume_surge_ratio = float(volume_surge_ratio)
         self.factor_min_score = float(factor_min_score)
+        self.trend_mode = normalize_trend_mode(trend_mode)
         self.lookback = int(lookback)
         self.ma_short = int(ma_short)
         self.ma_mid = int(ma_mid)
@@ -771,6 +824,7 @@ class MarketFilter:
             ma_short=self.ma_short,
             ma_mid=self.ma_mid,
             ma_long=self.ma_long,
+            trend_mode=self.trend_mode,
             now=now,
         )
         d.stale = self.stale and bool(candles)
@@ -797,8 +851,9 @@ def filter_settings(settings) -> Dict[str, Any]:
         trend_enabled=bool(getattr(settings, "trend_filter_enabled", True)),
         volume_enabled=bool(getattr(settings, "volume_filter_enabled", True)),
         factor_enabled=bool(getattr(settings, "qlib_factor_enabled", True)),
-        volume_surge_ratio=float(getattr(settings, "volume_surge_ratio", 1.3)),
-        factor_min_score=float(getattr(settings, "qlib_min_score", 55.0)),
+        volume_surge_ratio=float(getattr(settings, "volume_surge_ratio", 1.1)),
+        factor_min_score=float(getattr(settings, "qlib_min_score", 50.0)),
+        trend_mode=normalize_trend_mode(getattr(settings, "trend_mode", DEFAULT_TREND_MODE)),
         lookback=int(getattr(settings, "volume_lookback_days", 20)),
         ma_short=int(getattr(settings, "trend_ma_short", 20)),
         ma_mid=int(getattr(settings, "trend_ma_mid", 60)),

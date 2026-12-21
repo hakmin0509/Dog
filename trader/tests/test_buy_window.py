@@ -1,13 +1,13 @@
-"""집중 매수 시간대(09:05~10:30) 테스트 — 신규 매수만 제한하고 청산은 장중 내내.
+"""집중 매수 시간대(09:05~11:30) 테스트 — 신규 매수만 제한하고 청산은 장중 내내.
 
 실행 (저장소 루트에서)
     python -m unittest discover -s trader/tests -t . -v
 
 확인하는 것
-- 순수 함수: 09:04 차단 · 09:05 허용 · 10:30 허용 · 10:31 차단, 옵션 끄면 하루 종일 허용
+- 순수 함수: 09:04 차단 · 09:05 허용 · 11:30 허용 · 11:31 차단, 옵션 끄면 하루 종일 허용
 - 설정(.env): BUY_WINDOW_ENABLED · BUY_WINDOW_START · BUY_WINDOW_END 기본값과 파싱
 - 엔진: 시간대 밖 신규 매수는 FILTER(time_fail)로 보류되고 이유가 상태·일지에 남는다
-- 엔진: 10:31 에도 보유 포지션의 +3% 절반 익절 · 손절 · 트레일링 · 장 마감 청산은 정상 동작한다
+- 엔진: 11:31 에도 보유 포지션의 +3% 절반 익절 · 손절 · 트레일링 · 장 마감 청산은 정상 동작한다
 """
 from __future__ import annotations
 
@@ -114,19 +114,19 @@ class BuyWindowFunctionTests(unittest.TestCase):
         self.assertEqual(off.code, "off")
         self.assertIn("꺼짐", off.reason)
 
-    def test_defaults_are_0905_to_1030(self):
+    def test_defaults_are_0905_to_1130(self):
         self.assertEqual(DEFAULT_BUY_WINDOW_START, "09:05")
-        self.assertEqual(DEFAULT_BUY_WINDOW_END, "10:30")
+        self.assertEqual(DEFAULT_BUY_WINDOW_END, "11:30")
 
 
 # ── 설정(.env) ────────────────────────────────────────
 class BuyWindowConfigTests(unittest.TestCase):
-    def test_defaults_are_on_with_0905_1030(self):
+    def test_defaults_are_on_with_0905_1130(self):
         s = Settings()
         self.assertTrue(s.buy_window_enabled)
         self.assertEqual(s.buy_window_start, "09:05")
-        self.assertEqual(s.buy_window_end, "10:30")
-        self.assertIn("09:05~10:30", s.buy_window_summary())
+        self.assertEqual(s.buy_window_end, "11:30")
+        self.assertIn("09:05~11:30", s.buy_window_summary())
         self.assertIn("집중 매수 시간대", dict(s.summary()))
 
     def test_env_keys_are_read(self):
@@ -159,7 +159,7 @@ class BuyWindowConfigTests(unittest.TestCase):
         s = Settings.load(env)
         self.assertTrue(s.buy_window_enabled)
         self.assertEqual(s.buy_window_start, "09:05")
-        self.assertEqual(s.buy_window_end, "10:30")
+        self.assertEqual(s.buy_window_end, "11:30")
 
     def test_validate_warns_when_start_after_end(self):
         s = make_settings(buy_window_start="10:30", buy_window_end="09:05")
@@ -196,7 +196,7 @@ class BuyWindowEngineTests(unittest.TestCase):
         self.assertTrue(win["enabled"])
         self.assertFalse(win["active"])
         self.assertEqual(win["start"], "09:05")
-        self.assertEqual(win["end"], "10:30")
+        self.assertEqual(win["end"], "11:30")
         self.assertEqual(win["now"], "09:04")
         self.assertIn("청산", win["scope"])
 
@@ -225,22 +225,22 @@ class BuyWindowEngineTests(unittest.TestCase):
         self.assertTrue(snap["entry_window"]["active"])
         self.assertEqual(snap["entry_window"]["code"], "pass")
 
-    def test_1030_allows_new_buy(self):
+    def test_1130_allows_new_buy(self):
         s, broker, engine = self.build()
-        snap = engine.cycle(now=at(10, 30))
+        snap = engine.cycle(now=at(11, 30))
         self.assertEqual(snap["qty"], 5, snap["actions"])
         self.assertTrue(self._codes(snap["actions"], "BUY"))
         self.assertTrue(snap["entry_window"]["active"])
 
-    def test_1031_blocks_new_buy(self):
+    def test_1131_blocks_new_buy(self):
         s, broker, engine = self.build()
-        snap = engine.cycle(now=at(10, 31))
-        self.assertEqual(snap["qty"], 0, "10:31 에는 신규 매수를 보류한다")
+        snap = engine.cycle(now=at(11, 31))
+        self.assertEqual(snap["qty"], 0, "11:31 에는 신규 매수를 보류한다")
         self.assertEqual(broker.fills, [])
         filters = self._codes(snap["actions"], "FILTER")
         self.assertEqual(filters[0]["code"], "time_fail")
         self.assertFalse(snap["entry_window"]["active"])
-        self.assertEqual(snap["entry_window"]["now"], "10:31")
+        self.assertEqual(snap["entry_window"]["now"], "11:31")
         rows = _journal(s.state_dir)
         self.assertTrue(any(r.get("side") == "FILTER" and r.get("code") == "time_fail" for r in rows))
 
@@ -253,10 +253,10 @@ class BuyWindowEngineTests(unittest.TestCase):
         self.assertTrue(snap["entry_window"]["active"])
         self.assertEqual(snap["entry_window"]["code"], "off")
 
-        # 다른 엔진으로 10:31 (장중 마감 전) 도 허용되는지
+        # 다른 엔진으로 11:31 (장중 마감 전) 도 허용되는지
         s2, broker2, engine2 = self.build(buy_window_enabled=False)
-        snap2 = engine2.cycle(now=at(10, 31))
-        self.assertEqual(snap2["qty"], 5, "옵션을 끄면 10:31 에도 산다")
+        snap2 = engine2.cycle(now=at(11, 31))
+        self.assertEqual(snap2["qty"], 5, "옵션을 끄면 11:31 에도 산다")
         self.assertFalse(self._codes(snap2["actions"], "FILTER"))
         self.assertEqual(snap2["entry_window"]["code"], "off")
 
@@ -280,18 +280,18 @@ class BuyWindowEngineTests(unittest.TestCase):
 
     def test_force_true_bypasses_window_for_demo_and_tests(self):
         s, broker, engine = self.build()
-        snap = engine.cycle(force=True, now=at(10, 31))
+        snap = engine.cycle(force=True, now=at(11, 31))
         self.assertEqual(snap["qty"], 5, "force=True(데모·테스트)는 장 시간과 시간대 필터를 건너뛴다")
 
-    # ── 10:31 이후에도 청산은 계속 ───────────────────
-    def test_1031_partial_take_profit_still_works(self):
+    # ── 11:31 이후에도 청산은 계속 ───────────────────
+    def test_1131_partial_take_profit_still_works(self):
         s, broker, engine = self.build()
         snap = engine.cycle(now=at(9, 5))
         self.assertEqual(snap["qty"], 5)
         avg = engine.risk.position.avg_price
 
         broker.set_price(avg * 1.031)          # +3.1% → 절반(2주) 분할 익절
-        snap = engine.cycle(now=at(10, 31))
+        snap = engine.cycle(now=at(11, 31))
         self.assertEqual(snap["qty"], 3, snap["actions"])
         sells = self._codes(snap["actions"], "SELL")
         self.assertEqual(len(sells), 1, snap["actions"])
@@ -301,32 +301,32 @@ class BuyWindowEngineTests(unittest.TestCase):
         # 신규 매수는 여전히 막혀 있다
         self.assertEqual(_first_code(snap["actions"]), "time_fail")
 
-    def test_1031_stop_loss_still_works(self):
+    def test_1131_stop_loss_still_works(self):
         s, broker, engine = self.build()
         snap = engine.cycle(now=at(9, 5))
         self.assertEqual(snap["qty"], 5)
         avg = engine.risk.position.avg_price
 
         broker.set_price(avg * 0.94)           # -6% → 손절(-5%)
-        snap = engine.cycle(now=at(10, 31))
-        self.assertEqual(snap["qty"], 0, "10:31 에도 손절은 그대로 돈다")
+        snap = engine.cycle(now=at(11, 31))
+        self.assertEqual(snap["qty"], 0, "11:31 에도 손절은 그대로 돈다")
         sells = self._codes(snap["actions"], "SELL")
         self.assertEqual(len(sells), 1, snap["actions"])
         self.assertIn("손절", sells[0]["reason"])
         self.assertEqual(_first_code(snap["actions"]), "time_fail")
 
-    def test_1031_trailing_stop_still_works(self):
+    def test_1131_trailing_stop_still_works(self):
         s, broker, engine = self.build()
         snap = engine.cycle(now=at(9, 5))
         self.assertEqual(snap["qty"], 5)
         avg = engine.risk.position.avg_price
         broker.set_price(avg * 1.045)          # 고점 (+4.5%) — 트레일링·본전 준비
-        snap = engine.cycle(now=at(10, 31))
+        snap = engine.cycle(now=at(11, 31))
         # simons 는 +3% 에서 절반(2주)을 먼저 익절하고 남은 3주를 보호선이 따라간다
         self.assertEqual(snap["qty"], 3, snap["actions"])
         high = avg * 1.045
         broker.set_price(high * (1 - 0.0121))  # 고점 대비 -1.21% → 트레일링
-        snap = engine.cycle(now=at(10, 40))
+        snap = engine.cycle(now=at(11, 40))
         self.assertEqual(snap["qty"], 0)
         sells = self._codes(snap["actions"], "SELL")
         self.assertTrue(any(a.get("reason") == "트레일링 스탑" for a in sells), snap["actions"])
