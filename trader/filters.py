@@ -84,6 +84,13 @@ def trend_mode_label(mode: Optional[str], short: int = 20, mid: int = 60, long: 
         return f"현재가 > {int(short)}일선"
     return f"현재가 > {int(short)}일선 · {int(mid)}일선 (정배열 요구 안 함)"
 
+# ── 시초가 갭상승(+5% 이상) 추격 방지 (MAX_OPEN_GAP_PCT) ──
+# 틱톡 단타 고수 장전 전략: 시초가가 전일 종가 대비 +5% 이상 갭상승으로 뜬 종목은 이미 오른
+# 자리라 고점 추격 매수를 하지 않는다. 당일 시가와 현재가 중 전일 종가 대비 더 크게 오른 쪽을
+# 기준으로 본다(시가 갭을 아직 모르면 현재가 등락률만 본다).
+# 2026-12-25 추가 — 기본 5.0%, OPEN_GAP_ENABLED=false 로 끌 수 있다.
+DEFAULT_MAX_OPEN_GAP_PCT = 5.0
+
 # 팩터 가중치 (합 1.0) — qlib Alpha158 을 그대로 옮기지 않고 단타용 3개만 남긴 값
 W_MOMENTUM = 0.40
 W_EFFICIENCY = 0.30
@@ -550,6 +557,14 @@ class FilterDecision:
     window_start: str = ""
     window_end: str = ""
     window_reason: str = ""
+    # 시초가 갭상승(+5% 이상) 추격 방지 — +5% 이상 갭이면 code="gap_fail"
+    gap_enabled: bool = False
+    gap_ok: bool = True
+    gap_pct: Optional[float] = None          # 전일 종가 대비 가장 큰 갭(시가·현재가 중 큰 쪽, %)
+    open_gap_pct: Optional[float] = None     # 당일 시가 갭 (%)
+    price_gap_pct: Optional[float] = None    # 현재가 등락률 (%)
+    max_gap_pct: Optional[float] = None
+    gap_reason: str = ""
 
     @property
     def blocked(self) -> bool:
@@ -560,6 +575,8 @@ class FilterDecision:
             return "필터 꺼짐"
         if self.code == "time_fail":
             return "시간대 대기"
+        if self.code == "gap_fail":
+            return "갭과열"
         return "통과" if self.ok else "차단"
 
     def as_dict(self) -> Dict[str, Any]:
@@ -596,6 +613,13 @@ class FilterDecision:
             "window_start": self.window_start,
             "window_end": self.window_end,
             "window_reason": self.window_reason,
+            "gap_enabled": self.gap_enabled,
+            "gap_ok": self.gap_ok,
+            "gap_pct": self.gap_pct,
+            "open_gap_pct": self.open_gap_pct,
+            "price_gap_pct": self.price_gap_pct,
+            "max_gap_pct": self.max_gap_pct,
+            "gap_reason": self.gap_reason,
         }
 
 
@@ -640,6 +664,87 @@ def evaluate_entry_window(
         reason=f"집중 매수 시간대 대기 — {start_txt}~{end_txt} 밖({hm})이라 신규 매수 보류 · 보유 청산은 계속",
         window_ok=False, window_reason=f"{start_txt}~{end_txt} 밖", **common,
     )
+
+
+# ── 시초가 갭상승(+5% 이상) 추격 방지 ─────────────────
+PCT = 100.0
+
+
+def gap_context_from_candles(
+    candles: Optional[Sequence[Dict[str, Any]]],
+) -> tuple:
+    """일봉 목록 → (전일 종가, 당일 시가).
+
+    마지막 봉을 오늘 봉(장중이면 진행 중)으로 본다 — 봉이 2개 미만이면 (None, None).
+    필터의 `evaluate` 와 같은 가정이다(마지막 봉 = 오늘).
+    """
+    rows = list(candles or [])
+    if len(rows) < 2:
+        return None, None
+    try:
+        prev_close = float(rows[-2].get("close") or 0.0)
+    except (TypeError, ValueError, AttributeError):
+        prev_close = 0.0
+    try:
+        day_open = float(rows[-1].get("open") or 0.0)
+    except (TypeError, ValueError, AttributeError):
+        day_open = 0.0
+    return (prev_close if prev_close > 0 else None), (day_open if day_open > 0 else None)
+
+
+def evaluate_open_gap(
+    price: float,
+    prev_close: Optional[float] = None,
+    day_open: Optional[float] = None,
+    *,
+    enabled: bool = True,
+    max_gap_pct: float = DEFAULT_MAX_OPEN_GAP_PCT,
+) -> FilterDecision:
+    """시초가 갭상승(+5% 이상) 추격 방지 — 순수 함수(네트워크 없음).
+
+    전일 종가 대비 당일 시가 갭과 현재가 등락률 중 **더 크게 오른 쪽**을 기준으로 본다.
+    · 시가 갭을 아직 모르면(day_open 없음) 현재가 등락률만 본다.
+    · 둘 다 전일 종가가 없으면 '판단 보류(통과)'로 둔다.
+    기준(기본 +5.0%) 이상이면 ok=False, code="gap_fail",
+    reason="시초가 갭상승 과열(+X.X% >= +5%)".
+    """
+    out = FilterDecision(
+        ok=True, code="pass", price=float(price or 0.0), gap_enabled=bool(enabled),
+        gap_ok=True, max_gap_pct=float(max_gap_pct),
+    )
+    if not enabled or float(max_gap_pct or 0.0) <= 0:
+        out.code = "off"
+        out.reason = "시초가 갭상승 필터 꺼짐 — 추격 방지 안 함"
+        out.gap_reason = "꺼짐"
+        return out
+
+    px = float(price or 0.0)
+    pc = float(prev_close or 0.0)
+    do = float(day_open or 0.0)
+    open_gap = ((do / pc - 1.0) * PCT) if (pc > 0 and do > 0) else None
+    price_gap = ((px / pc - 1.0) * PCT) if (pc > 0 and px > 0) else None
+    out.open_gap_pct = round(open_gap, 2) if open_gap is not None else None
+    out.price_gap_pct = round(price_gap, 2) if price_gap is not None else None
+
+    vals = [v for v in (open_gap, price_gap) if v is not None]
+    if not vals:
+        out.code = "no_data"
+        out.reason = "전일 종가 없음 — 시초가 갭상승 판단 보류(통과)"
+        out.gap_reason = "판단 보류"
+        return out
+    gap = max(vals)
+    out.gap_pct = round(gap, 2)
+    limit = float(max_gap_pct)
+    if gap >= limit:
+        out.ok = False
+        out.gap_ok = False
+        out.code = "gap_fail"
+        out.reason = f"시초가 갭상승 과열(+{gap:.1f}% >= +{limit:g}%)"
+        out.gap_reason = out.reason
+        return out
+    out.reason = f"시초가 갭 과열 아님({gap:+.1f}% < +{limit:g}%)"
+    out.gap_reason = out.reason
+    return out
 
 
 def evaluate(

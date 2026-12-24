@@ -118,6 +118,41 @@ python bot.py --signal        # 통과/차단과 사유, 이평선 값, 거래�
   “집중 매수 시간대 대기”로 이유가 남습니다.
 - 장중 내내 신규 매수를 허용하려면 `BUY_WINDOW_ENABLED=false`. 오프라인 시연(`--demo`)·테스트는 건너뜁니다.
 
+#### 시초가 갭상승(+5% 이상) 추격 방지 (기본 켜짐 · 2026-12-25)
+
+시초가가 전일 종가 대비 **+5.0% 이상** 갭상승으로 뜬 종목은 고점 추격 매수를 하지 않습니다.
+
+| 항목 | 환경변수 (기본값) | 규칙 |
+|---|---|---|
+| 시초가 갭상승 추격 방지 | `OPEN_GAP_ENABLED=true` | 끄면 갭상승 종목도 추격 매수 |
+| 기준 | `MAX_OPEN_GAP_PCT=5.0` | 시가 갭과 현재가 등락률 중 **더 큰 쪽** ≥ 기준이면 `SKIP` (`0` 이하면 꺼짐) |
+
+- 차단되면 상태(`filters` · `open_gap`)·일지·스캔 순위에 `FILTER` · `code: gap_fail` ·
+  `시초가 갭상승 과열(+X.X% >= +5%)` 로 남습니다(`--scan` 표 `판정` 은 `SKIP — …`).
+- 시가 +1%로 열었어도 이미 +6%까지 올라왔으면 거르고, 시초가 +6%로 떴다가 +2%로 내려와도 거릅니다.
+- 전일 종가를 모르면(일봉 부족·조회 실패) 막지 않고 **판단 보류(통과)** 로 둡니다. 신규 진입만 막습니다.
+
+#### 장전 후보 미리 뽑기 — 08:30~09:00 · 전일 종가 기준 · 주문 없음 (2026-12-25)
+
+장전 시간대에 `--run` 이 돌고 있으면 관심종목 52개의 **전일 종가** 기준 추세·거래량·팩터를 미리 훑어
+**오늘의 장전 관심 후보 상위 10개**를 만들어 둡니다. **장전에는 주문하지 않습니다**(신규 매수는 09:05~11:30 그대로).
+
+| 항목 | 환경변수 (기본값) | 규칙 |
+|---|---|---|
+| 장전 후보 | `PREMARKET_ENABLED=true` | 08:30~09:00 에 전일 종가 기준으로 미리 훑기 |
+| 시간대 | `PREMARKET_START=08:30` · `PREMARKET_END=09:00` | 평일 · 분 단위 · 09:00(장 시작)은 창에 포함하지 않음 |
+| 개수 · 주기 | `PREMARKET_TOP=10` · `PREMARKET_INTERVAL_SECONDS=300` | 상위 N개(1~20) · 장전 중 이 주기마다 갱신 |
+
+```bash
+python bot.py --premarket       # 지금 한 번 뽑기 (state/premarket.json 저장 · 주문 없음)
+python bot.py --demo --premarket # 키 없이 가상 시세로 미리 보기
+```
+
+- 결과는 `state/premarket.json` · `status.json` 의 `premarket` 절 · `server.py /api/premarket` ·
+  `index.html` 대시보드 **장전 관심 후보** 카드에 표시됩니다.
+- 순위: 필터 통과 종목 먼저, 그 안에서 (팩터 + 거래량 3배↑ 양봉 가산) 점수 내림차순.
+- 텔레그램이 설정돼 있으면 요약 한 통을 보냅니다(설정은 하루 한 번 · 미설정이면 조용히 넘어감).
+
 ### 3-2. 다종목 스캐너 — 관심종목을 훑어 1등 하나로만 진입
 
 지금까지는 `TOSS_SYMBOL` 한 종목만 봤습니다. 그 종목이 오늘 하락 추세면 필터가 진입을 막고 봇은 하루 종일
@@ -128,6 +163,7 @@ python bot.py --signal        # 통과/차단과 사유, 이평선 값, 거래�
 | 순서 | 보는 것 | 탈락 사유 |
 |---|---|---|
 | ① | 현재가 ≤ `MAX_ORDER_KRW` (1주라도 살 수 있는가) | `price_over` |
+| ①-2 | 시가·현재가가 전일 종가 대비 `+5.0%` 이상 갭상승이면 SKIP — `OPEN_GAP_ENABLED` · `MAX_OPEN_GAP_PCT` | `gap_fail` |
 | ② | 현재가 > 20일선 > 60일선(·150일선) | `trend_fail` |
 | ③ | 오늘 거래량 ≥ 20일 평균 × `VOLUME_SURGE_RATIO` | `volume_fail` |
 | ④ | qlib 팩터 점수 ≥ `QLIB_MIN_SCORE` | `factor_fail` |
@@ -254,11 +290,12 @@ python bot.py --backtest --days 60
 
 ```
 trader/
-  bot.py           명령줄 (--check/--plan/--scan/--guards/--signal/--backtest/--run/--once/--status/--reset/--demo)
+  bot.py           명령줄 (--check/--plan/--scan/--premarket/--guards/--signal/--backtest/--run/--once/--status/--reset/--demo)
   engine.py        사이클: 시세 → 다종목 스캔 → 리스크·안전장치 게이트 → 주문 → 기록
-  scanner.py       다종목 스캐너: 관심종목 · 가격/필터 판정 · 1등 선택 · 데모 시세
+  scanner.py       다종목 스캐너: 관심종목 · 가격/필터 판정 · 1등 선택 · 시초가 갭상승 SKIP · 데모 시세
+  premarket.py     장전 후보 미리 뽑기 (08:30~09:00 · 전일 종가 기준 · 주문 없음)
   risk.py          킬스위치·한도·트레일링·본전·급락
-  filters.py       진입 필터 (추세·거래량·qlib 팩터 점수) · 집중 매수 시간대(09:05~11:30)
+  filters.py       진입 필터 (추세·거래량·qlib 팩터 점수) · 집중 매수 시간대(09:05~11:30) · 시초가 갭상승(+5%) 추격 방지
   guards.py        안전장치 묶음 — 수급·공시·경제캘린더를 한 판단으로
   supply.py        ① 수급(네이버 금융 공개 JSON) · 거래상태 · 공매도 주의 목록
   disclosure.py    ② DART 악재 공시 (OpenDART + 수동 목록)
@@ -271,7 +308,7 @@ trader/
   config.py        .env 로딩·안전 기본값
   Dockerfile · docker-compose.yml
   .env.example
-  tests/           test_core · test_filters · test_scanner · test_guards · test_buy_window · test_volume_bonus · test_notifier (270개)
+  tests/           test_core · test_filters · test_scanner · test_guards · test_buy_window · test_volume_bonus · test_notifier · test_open_gap · test_premarket (315개)
 ```
 
 ## 7. 알아 둘 한계

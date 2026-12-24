@@ -76,6 +76,42 @@
 - 장중 내내 신규 매수를 허용하려면 `BUY_WINDOW_ENABLED=false`.
 - 오프라인 시연(`--demo`)과 테스트는 시간대 필터를 건너뜁니다(`cycle(force=True)`).
 
+### 시초가 갭상승(+5% 이상) 추격 방지 — 이미 오른 자리는 안 삽니다 (2026-12-25)
+
+틱톡 단타 고수 장전 전략 ②: **시초가가 전일 종가 대비 +5% 이상 갭상승으로 뜬 종목은 고점 추격 매수를
+하지 않습니다.** `[02 전략 설계 → G 진입 필터]` 에서 켜고 끄거나 기준을 바꿉니다.
+
+| 항목 | 환경변수 | 기본값 | 규칙 |
+|---|---|---|---|
+| 시초가 갭상승 추격 방지 | `OPEN_GAP_ENABLED` | `true` | 당일 시가(또는 현재가)가 전일 종가 대비 기준 이상이면 진입하지 않음 |
+| 기준 | `MAX_OPEN_GAP_PCT` | `5.0` | 시가 갭과 현재가 등락률 중 **더 크게 오른 쪽**이 `+5.0%` 이상이면 `SKIP` (경계값 포함) |
+
+- 차단되면 상태·일지·스캔 순위에 `FILTER` · `code: gap_fail` · **`시초가 갭상승 과열(+X.X% >= +5%)`** 로 남습니다(스캔 표 `판정` 열은 `SKIP — …`).
+- 기준은 **시가 갭**과 **현재가 등락률** 중 큰 쪽입니다 — 시가 +1%로 열었어도 이미 +6%까지 올라왔으면 추격하지 않고, 시초가 +6%로 떴다가 +2%로 내려와도 갭상승 과열로 거릅니다(시가 갭을 모르면 현재가 등락률만 봅니다).
+- 판단할 전일 종가가 없으면(일봉 부족·조회 실패) 막지 않고 **판단 보류(통과)** 로 둡니다.
+- 신규 진입만 막습니다 — 보유 중이면 손절·익절·트레일링 청산은 그대로 돕니다.
+- 끄려면 `OPEN_GAP_ENABLED=false`, 기준을 바꾸려면 `MAX_OPEN_GAP_PCT=7.5` (0 이하면 꺼짐).
+
+### 장전 후보 미리 뽑기 — 08:30~09:00, 전일 종가로 미리 보기 (2026-12-25)
+
+틱톡 단타 고수 장전 전략 ①: **`08:30~09:00`(KST)에 `--run` 이 켜져 있으면** 관심종목 52개의
+**전일 종가** 기준 추세(20·60일선)·거래량 배수·팩터 점수를 미리 훑어 **오늘의 장전 관심 후보 상위 10개**를
+만들어 둡니다. **장전에는 절대 주문하지 않습니다** — 후보만 준비하고, 신규 매수는 그대로 `09:05~11:30` 창에서만 합니다.
+
+| 항목 | 환경변수 | 기본값 | 규칙 |
+|---|---|---|---|
+| 장전 후보 | `PREMARKET_ENABLED` | `true` | 08:30~09:00 에 전일 종가 기준으로 미리 훑기 (주문 없음) |
+| 시간대 | `PREMARKET_START` · `PREMARKET_END` | `08:30` · `09:00` | 평일, 분 단위 — 끝(`09:00`, 장 시작)은 창에 포함하지 않음 |
+| 개수 | `PREMARKET_TOP` | `10` | 1~20, 상위 N개 |
+| 갱신 주기 | `PREMARKET_INTERVAL_SECONDS` | `300` | 장전 중 이 주기마다 다시 뽑기 |
+
+- 수동 1회: `python bot.py --premarket` (키 없으면 `--demo` 가상 시세). 자세한 표와 `state/premarket.json` 저장.
+- 결과는 `state/premarket.json` · `status.json` 의 `premarket` 절 · `server.py` **`/api/premarket`** · `index.html` 대시보드 **장전 관심 후보** 카드에 표시됩니다(`window.active` 가 지금 장전 시간인지도 알려 줍니다).
+- 전일 종가 기준이라 장전에 섞여 오는 '오늘 봉'(거래량 0)은 떼고 계산합니다. 판단 로직은 진입 필터(`filters.evaluate`)를 그대로 재사용합니다.
+- 순위: 필터 통과 종목 먼저, 그 안에서 (팩터 + 거래량 3배↑ 양봉 가산) 점수 내림차순. 통과 종목이 없어도 점수 높은 순으로 상위 10개를 보여 줍니다(각 줄에 `ok` · 사유).
+- 텔레그램이 설정돼 있으면 장전 요약 한 통을 보내고(하루 한 번), 미설정이면 조용히 넘어갑니다.
+- 52종목 일봉 조회는 약 7.8초(`SCAN_REQUEST_INTERVAL` 0.15초 × 52) 걸립니다. 토스 429에 여유가 있습니다.
+
 ### 다종목 스캐너 — 한 종목이 아니라 '오늘 제일 나은 종목'
 
 `[02 전략 설계 → H]` 와 `[01 대시보드 → 다종목 후보 순위]` 에서 켜고 끕니다(`SCANNER_ENABLED`).
@@ -86,6 +122,7 @@
 | 순서 | 조건 |
 |---|---|
 | ① 가격 | 현재가 ≤ 1회 주문 한도(`MAX_ORDER_KRW`, 기본 5만 원) — 1주라도 살 수 있어야 후보 |
+| ①-2 갭상승 | 시가·현재가가 전일 종가 대비 `+5.0%` 이상 갭상승이면 `SKIP` — `OPEN_GAP_ENABLED` · `MAX_OPEN_GAP_PCT` (`gap_fail`) |
 | ② 추세 | 현재가 > 20일선 그리고 현재가 > 60일선 — `TREND_FILTER_ENABLED` · `TREND_MODE` (strict 면 정배열까지) |
 | ③ 거래량 | 오늘 거래량(장중 환산) ≥ 20일 평균 × 1.1 — `VOLUME_FILTER_ENABLED` |
 | ④ 팩터 | qlib Alpha158 경량 점수 ≥ 50점 — `QLIB_FACTOR_ENABLED` · `QLIB_MIN_SCORE` |
@@ -278,7 +315,7 @@ AWS Lightsail/EC2: 인스턴스(Ubuntu 22.04, 1GB) → **고정 IP 연결 후 �
 | 주문 방식 | marketable LIMIT | 매수 현재가 +0.2% / 매도 −0.2% |
 
 모든 차단·청산은 `trader/state/journal.jsonl` 과 `status.json` 에 남습니다.
-`python -m unittest discover -s trader/tests -t .` 로 **270개 테스트**가 이 장치들을 검증합니다.
+`python -m unittest discover -s trader/tests -t .` 로 **315개 테스트**가 이 장치들을 검증합니다.
 
 ---
 
@@ -301,10 +338,11 @@ Dog/
 ├─ .nojekyll
 ├─ docker-compose.yml      # 루트에서 바로 실행
 ├─ trader/                 # 실행 엔진 (토스 국내주식 단타)
-│  ├─ bot.py               #   --check / --plan / --scan / --guards / --backtest / --run / --once / --status / --reset / --demo
+│  ├─ bot.py               #   --check / --plan / --scan / --premarket / --guards / --backtest / --run / --once / --status / --reset / --demo
 │  ├─ engine.py            #   시세 → 다종목 스캔 → 리스크·안전장치 게이트 → 주문 → 기록
-│  ├─ scanner.py           #   다종목 스캐너 — 관심종목 순위표·1등 선택·데모 시세
-│  ├─ filters.py           #   진입 필터 3종 (추세·거래량·qlib 팩터) · 집중 매수 시간대(09:05~11:30)
+│  ├─ scanner.py           #   다종목 스캐너 — 관심종목 순위표·1등 선택·시초가 갭상승 SKIP·데모 시세
+│  ├─ premarket.py         #   장전 후보 미리 뽑기 (08:30~09:00 · 전일 종가 기준 · 주문 없음)
+│  ├─ filters.py           #   진입 필터 3종 (추세·거래량·qlib 팩터) · 집중 매수 시간대(09:05~11:30) · 시초가 갭상승(+5%) 추격 방지
 │  ├─ guards.py            #   안전장치 묶음 — 수급·공시·경제캘린더를 한 판단으로
 │  ├─ supply.py            #   ① 수급(네이버 금융) · 거래상태 · 공매도 주의 목록
 │  ├─ disclosure.py        #   ② DART 악재 공시 (OpenDART + 수동 목록)
@@ -317,7 +355,7 @@ Dog/
 │  ├─ server.py            #   로컬 상태판(읽기 전용)
 │  ├─ config.py            #   .env 로딩·안전 기본값
 │  ├─ Dockerfile · docker-compose.yml · .env.example
-│  └─ tests/               #   270개 테스트 (test_core · test_filters · test_scanner · test_guards · test_buy_window · test_volume_bonus · test_notifier)
+│  └─ tests/               #   315개 테스트 (test_core · test_filters · test_scanner · test_guards · test_buy_window · test_volume_bonus · test_notifier · test_open_gap · test_premarket)
 └─ reference-vibe-trading/ # HKUDS/Vibe-Trading 원본 (MIT, 참고용 보존)
 ```
 

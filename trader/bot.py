@@ -10,6 +10,7 @@
   python bot.py --once             # 한 사이클만
   python bot.py --status           # 마지막 상태 출력
   python bot.py --reset            # 오늘 상태 초기화
+  python bot.py --premarket        # 장전 후보 미리 뽑기 — 전일 종가 기준 상위 후보(주문 없음)
   python bot.py --demo             # 오프라인 가상 시세로 화면 확인 (--demo --scan 포함)
 """
 from __future__ import annotations
@@ -29,8 +30,9 @@ try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
     from .config import Settings, mask
     from .econcal import calendar_lines as econcal_lines
     from .engine import Engine, build_engine, is_market_open
-    from .filters import trend_mode_label
+    from .filters import evaluate_open_gap, trend_mode_label
     from .guards import build_guards
+    from .premarket import build_premarket, in_premarket_window, premarket_window
     from .risk import now_kst
     from .scanner import build_scanner
     from .shadow import compare, multi_path, simulate
@@ -39,8 +41,9 @@ except ImportError:  # pragma: no cover - 단독 실행 경로
     from config import Settings, mask
     from econcal import calendar_lines as econcal_lines
     from engine import Engine, build_engine, is_market_open
-    from filters import trend_mode_label
+    from filters import evaluate_open_gap, trend_mode_label
     from guards import build_guards
+    from premarket import build_premarket, in_premarket_window, premarket_window
     from risk import now_kst
     from scanner import build_scanner
     from shadow import compare, multi_path, simulate
@@ -102,6 +105,9 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
     print("   안전장치: "
           f"수급 {'켜짐' if s.supply_filter_enabled else '꺼짐'}(+{s.supply_bonus_points:.0f}점) · "
           f"공시 {'켜짐' if s.dart_filter_enabled else '꺼짐'}({guards_note})")
+    print("   추격 방지: "
+          f"시초가 갭상승 {'켜짐' if s.open_gap_enabled else '꺼짐'}"
+          f"(+{s.max_open_gap_pct:.1f}% 이상이면 SKIP gap_fail)")
     print("   순위 가산: "
           f"수급 최대 +{s.supply_bonus_points:.0f}점 · "
           f"거래량 3배↑ 양봉 {'켜짐' if s.volume_bonus_enabled else '꺼짐'}"
@@ -129,6 +135,8 @@ def print_scan(res, s: Settings, *, demo: bool = False, title: Optional[str] = N
             verdict = "제외 — 공매도 주의"
         elif c.code == "trading_halt":
             verdict = "제외 — 거래정지"
+        elif c.code == "gap_fail":
+            verdict = "SKIP — " + (c.reason or "시초가 갭상승 과열")
         else:
             bits = []
             if not c.trend_ok:
@@ -231,7 +239,90 @@ def print_plan(plan, rule, s: Optional[Settings] = None) -> None:
             print(f"   ⚠ {w}")
 
 
-# ── 명령들 ────────────────────────────────────────────
+# ── 장전 후보 미리 뽑기 ─────────────────────────────
+def print_premarket(res, s: Settings, *, demo: bool = False) -> None:
+    """장전 관심 후보 표 — 전일 종가·전일 등락·추세·거래량·팩터·판정."""
+    w = res.get("window") or {}
+    title = (f"장전 관심 후보 — {res.get('date', '')} {str(res.get('at', ''))[11:16]} · "
+             f"{w.get('start', s.premarket_start)}~{w.get('end', s.premarket_end)} · "
+             f"관심종목 {res.get('count', 0)}개 · 주문 없음")
+    head(title)
+    if demo:
+        print("   ※ 오프라인 가상 시세입니다(실제 시세 아님). 같은 종목코드는 언제나 같은 결과가 나옵니다.")
+    print("   전일 종가 기준: "
+          f"추세 {'켜짐' if s.trend_filter_enabled else '꺼짐'}({trend_mode_label(s.trend_mode, s.trend_ma_short, s.trend_ma_mid, s.trend_ma_long)}) · "
+          f"거래량 {'켜짐' if s.volume_filter_enabled else '꺼짐'}(×{s.volume_surge_ratio:.2f}) · "
+          f"팩터 {'켜짐' if s.qlib_factor_enabled else '꺼짐'}({s.qlib_min_score:.0f}점)")
+    print("   ※ 08:30~09:00 장전에는 주문하지 않습니다 — 후보만 준비합니다(신규 매수는 09:05~11:30).")
+    line()
+    print("   " + pad("순위", 5) + pad("종목", 24) + pad("전일 종가", 11, ">") + pad("전일 등락", 10, ">") + "  " +
+          pad("추세", 6) + pad("거래량", 7, ">") + pad("팩터+가산", 10, ">") + "  판정")
+    line()
+    for r in res.get("top") or []:
+        label = f"{r.get('name', '')}({r.get('code', '')})" if r.get("name") else str(r.get("code", ""))
+        px = f"{float(r['prev_close']):,.0f}원" if r.get("prev_close") is not None else "—"
+        chg = f"{float(r['prev_change_pct']):+.1f}%" if r.get("prev_change_pct") is not None else "—"
+        ratio = f"{float(r['volume_ratio']):.2f}배" if r.get("volume_ratio") is not None else "—"
+        score = f"{float(r['factor_score']):.0f}점" if r.get("factor_score") is not None else "—"
+        if r.get("volume_bonus"):
+            score += f"+{float(r['volume_bonus']):.0f}"
+        verdict = "관심 후보 ✓" if r.get("ok") else "조건 미달 — " + ("·".join(
+            [n for n, ok in (("추세", r.get("trend_ok")), ("거래량", r.get("volume_ok")), ("팩터", r.get("factor_ok"))) if not ok]) or "제외")
+        if r.get("error"):
+            verdict = "제외 — 조회 실패"
+        print("   " + pad(str(r.get("rank", "")), 5) + pad(label, 24) + pad(px, 11, ">") + pad(chg, 10, ">") + "  " +
+              pad("통과" if r.get("trend_ok") else "막힘", 6) + pad(ratio, 7, ">") + pad(score, 10, ">") + "  " + verdict)
+    line()
+    print(f"   → 필터 통과 {res.get('passed', 0)}/{res.get('evaluated', 0)}종목 · 상위 {len(res.get('top') or [])}개 준비"
+          f" (장전 주문 없음 · {res.get('elapsed', 0):.1f}초)")
+    print("   → 오늘 09:05 매수 창이 열리면 이 후보들이 스캐너(추세·거래량·팩터·갭상승)를 통과해야 실제 진입합니다.")
+
+
+def cmd_premarket(s: Settings, demo: bool = False) -> int:
+    """장전 후보 미리 뽑기 — 관심종목을 전일 종가로 훑어 상위 후보를 만든다(주문 없음)."""
+    if not s.watchlist:
+        head("장전 관심 후보")
+        print("   관심종목(WATCHLIST)이 비어 있습니다. .env 에 종목코드를 채우세요.")
+        return 1
+    virtual = demo or not s.has_credentials
+    if virtual and not demo:
+        print("   (키가 없어 가상 시세로 계산합니다 — 실제 순위가 아닙니다. .env 에 키를 넣으면 실시세로 돕니다.)")
+    broker = None
+    if not virtual:
+        try:
+            from .toss_client import TossClient
+        except ImportError:  # pragma: no cover
+            from toss_client import TossClient
+
+        client = TossClient(s.client_id, s.client_secret, s.account_seq, s.base_url,
+                            live_orders=False, min_interval=s.min_request_interval,
+                            token_cache=s.state_path("toss_token.json"))
+        broker = SimpleNamespace(client=client)
+    brief = build_premarket(s, broker, demo=virtual)
+    if brief is None:
+        head("장전 관심 후보")
+        print("   장전 후보가 꺼져 있거나(PREMARKET_ENABLED=false) 관심종목이 없습니다.")
+        return 1
+    try:
+        res = brief.run()
+    except Exception as e:  # noqa: BLE001
+        head("장전 관심 후보")
+        print(f"   장전 후보 실패: {getattr(e, 'friendly', lambda: str(e))()}")
+        return 1
+    print_premarket(res, s, demo=virtual)
+    # 텔레그램 설정 시 요약 1통 — 미설정이면 조용히 넘어간다.
+    try:
+        from .notifier import notifier_from_settings
+    except ImportError:  # pragma: no cover
+        from notifier import notifier_from_settings
+    notifier = notifier_from_settings(s)
+    if getattr(notifier, "active", False):
+        notifier.notify_premarket(res.get("date", ""), res.get("top") or [],
+                                  passed=int(res.get("passed") or 0), count=int(res.get("count") or 0))
+    return 0 if res.get("top") else 2
+
+
+# ── 명령들 ───────────────────────────────────────────────
 def cmd_guards(s: Settings, demo: bool = False) -> int:
     """안전장치 점검 — 수급 · 공시 · 경제캘린더가 오늘 무엇을 보는지 한 번에.
 
@@ -505,6 +596,16 @@ def cmd_signal(s: Settings, base_override: Optional[int] = None) -> int:
         print(f"   · 거래량: {'통과' if d.volume_ok else '막힘'} — {d.volume_reason}")
     if d.factor_enabled:
         print(f"   · 팩터  : {'통과' if d.factor_ok else '막힘'} — {d.factor_reason}")
+    # 시초가 갭상승(+5% 이상) 추격 방지
+    gap_ok = True
+    try:
+        ctx = client.day_context(s.symbol)
+        gap = evaluate_open_gap(price, ctx.get("prev_close"), ctx.get("today_open"),
+                                enabled=s.open_gap_enabled, max_gap_pct=s.max_open_gap_pct)
+        gap_ok = bool(gap.ok)
+        print(f"   · 갭상승: {'통과' if gap.ok else 'SKIP'} — {gap.reason}")
+    except Exception as e:  # noqa: BLE001 - 점검 명령이 예외로 끝나지 않게
+        print(f"   · 갭상승: 확인 실패({e}) — 판단 보류")
     # 안전장치 — 공시·거래정지·공매도·경제캘린더
     blocked = False
     try:
@@ -518,7 +619,7 @@ def cmd_signal(s: Settings, base_override: Optional[int] = None) -> int:
         print(f"   · 안전장치: 확인 실패({e}) — 판단 보류")
     line()
     print("   ※ 필터는 '신규 진입'만 막습니다. 보유 중이면 익절·손절·청산은 그대로 동작합니다.")
-    return 0 if (d.ok and not blocked) else 2
+    return 0 if (d.ok and gap_ok and not blocked) else 2
 
 
 def cmd_once(s: Settings, demo: bool = False) -> int:
@@ -723,6 +824,14 @@ def cmd_run(s: Settings, demo: bool = False, loops: int = 0) -> int:
                   f"+{s.volume_bonus_points:.0f}점(거래량 3배↑ 양봉 가산점)")
     else:
         print(f"   {s.symbol_name}({s.symbol}) · {engine.rule.emoji} {engine.rule.label}")
+    if getattr(engine, "premarket", None) is not None:
+        p = engine.premarket
+        print(f"   장전 후보 미리 뽑기: 켜짐 · {p.start}~{p.end} 전일 종가 기준 상위 {p.top_n}개 "
+              f"(장전 주문 없음 · {p.interval_seconds:.0f}초마다 갱신)")
+    if s.open_gap_enabled and s.max_open_gap_pct > 0:
+        print(f"   시초가 갭상승 추격 방지: 켜짐 · +{s.max_open_gap_pct:.1f}% 이상 갭상승이면 SKIP(gap_fail)")
+    else:
+        print("   시초가 갭상승 추격 방지: 꺼짐 · 갭상승 종목도 추격 매수")
     print(f"   1회 {fmt_won(s.per_order_krw)} · 하루 {fmt_won(s.daily_limit_krw)} · "
           f"손실 -{s.daily_loss_limit_pct:.1f}% 정지 · 폴링 {s.poll_seconds:.0f}초")
     if engine.guards is not None:
@@ -778,6 +887,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--once", action="store_true", help="한 사이클만")
     p.add_argument("--signal", action="store_true", help="지금 필터를 통과하는 자리인지 확인")
     p.add_argument("--scan", action="store_true", help="다종목 스캐너 — 관심종목 순위표와 1등 종목")
+    p.add_argument("--premarket", action="store_true", help="장전 후보 미리 뽑기 — 전일 종가 기준 상위 후보(주문 없음)")
     p.add_argument("--guards", action="store_true", help="안전장치 점검 — 수급·DART 공시·경제캘린더")
     p.add_argument("--status", action="store_true", help="마지막 상태")
     p.add_argument("--reset", action="store_true", help="오늘 상태 초기화")
@@ -803,6 +913,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_backtest(s, args.days, args.base)
     if args.scan:
         return cmd_scan(s, demo=args.demo)
+    if args.premarket:
+        return cmd_premarket(s, demo=args.demo)
     if args.guards:
         return cmd_guards(s, demo=args.demo)
     if args.status:
@@ -822,6 +934,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     print("   --check     설정·토스 API 점검")
     print("   --plan      오늘의 매수 사다리")
     print("   --scan      다종목 스캐너 — 관심종목 순위표(1등 종목)")
+    print("   --premarket 장전 후보 미리 뽑기 — 전일 종가 기준 상위 후보(주문 없음)")
     print("   --guards    안전장치 점검 — 수급·공시·경제캘린더")
     print("   --signal    지금 필터를 통과하는지(추세·거래량·팩터)")
     print("   --backtest  섀도 계좌 20/60일")

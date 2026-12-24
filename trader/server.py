@@ -5,6 +5,7 @@
 
 같은 폴더 위의 index.html(Dog Bot Pro 다크 터미널)이 있으면 `/` 에서 그 화면을 내려주고,
 화면이 /api/status · /api/journal 을 5초마다 읽어 실시간 상태를 표시합니다.
+`/api/premarket` 은 장전 후보 미리 뽑기(state/premarket.json · 08:30~09:00 · 주문 없음)를 내려줍니다.
 index.html 이 없으면 예전 내장 상태판(PAGE)을 내려줍니다.
 """
 from __future__ import annotations
@@ -59,6 +60,23 @@ async function tick(){
     if (!tg.enabled) return '꺼짐 (TELEGRAM_ENABLED=false)';
     return '꺼짐 (토큰·Chat ID 없음)';
   }
+  /* 장전 후보 한 줄 — status.json 의 premarket 절 (08:30~09:00 · 주문 없음) */
+  function premarketText(s){
+    var p = s.premarket || null;
+    if (!p || !p.enabled) return '꺼짐';
+    var w = p.window || {};
+    if (p.at && p.top && p.top.length){
+      var t = p.top[0];
+      return '상위 ' + p.top.length + '개 · 1위 ' + (t.name || t.code) + ' · 통과 ' + (p.passed || 0) + '/' + (p.evaluated || 0) + (w.active ? ' · 장전 진행 중' : '');
+    }
+    return (w.start || '08:30') + '~' + (w.end || '09:00') + ' 후보 대기 (python bot.py --premarket)';
+  }
+  /* 시초가 갭상승 필터 한 줄 */
+  function gapText(s){
+    var g = s.open_gap || null;
+    if (!g || !g.enabled) return '꺼짐';
+    return (g.ok ? '통과' : 'SKIP') + ' · ' + (g.reason || '');
+  }
   try{
     const r = await fetch('/api/status'); const s = await r.json();
     const rows = [
@@ -70,6 +88,8 @@ async function tick(){
       ['오늘 손익', (s.day_pnl_pct>0?'+':'') + (s.day_pnl_pct||0) + '%'],
       ['킬스위치', (s.risk && s.risk.halted) ? '작동' : '정상'],
       ['안전장치', guardText(s)],
+      ['시초가 갭상승', gapText(s)],
+      ['장전 후보', premarketText(s)],
       ['텔레그램', telegramText(s)],
     ];
     document.getElementById('summary').innerHTML = rows.map(([k,v]) =>
@@ -125,6 +145,16 @@ class Handler(BaseHTTPRequestHandler):
             p = STATE_DIR / "status.json"
             if not p.exists():
                 self._send(404, '{"error":"status.json 없음"}'.encode("utf-8"), "application/json; charset=utf-8", self.CORS)
+                return
+            try:
+                self._send(200, p.read_bytes(), "application/json; charset=utf-8", self.CORS)
+            except OSError:
+                self._send(500, '{"error":"읽기 실패"}'.encode("utf-8"), "application/json; charset=utf-8", self.CORS)
+            return
+        if path == "/api/premarket":
+            p = STATE_DIR / "premarket.json"
+            if not p.exists():
+                self._send(404, '{"error":"premarket.json 없음"}'.encode("utf-8"), "application/json; charset=utf-8", self.CORS)
                 return
             try:
                 self._send(200, p.read_bytes(), "application/json; charset=utf-8", self.CORS)

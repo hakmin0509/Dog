@@ -40,12 +40,28 @@ from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 try:  # 패키지 실행과 단독 실행(python bot.py)을 모두 지원
-    from .filters import FilterDecision, evaluate, evaluate_volume_bonus, factor_score, now_kst
+    from .filters import (
+        FilterDecision,
+        evaluate,
+        evaluate_open_gap,
+        evaluate_volume_bonus,
+        factor_score,
+        gap_context_from_candles,
+        now_kst,
+    )
     from .guards import SymbolGuard
     from .supply import ShortsWatch
     from .disclosure import DartDisclosure, parse_block_list
 except ImportError:  # pragma: no cover - 단독 실행 경로
-    from filters import FilterDecision, evaluate, evaluate_volume_bonus, factor_score, now_kst
+    from filters import (
+        FilterDecision,
+        evaluate,
+        evaluate_open_gap,
+        evaluate_volume_bonus,
+        factor_score,
+        gap_context_from_candles,
+        now_kst,
+    )
     from guards import SymbolGuard
     from supply import ShortsWatch
     from disclosure import DartDisclosure, parse_block_list
@@ -312,6 +328,9 @@ class Candidate:
     volume_bonus: float = 0.0          # 거래량 3배↑ 양봉 가산점 (팩터 점수에 더한다)
     supply_label: str = "—"            # '순매수 +6.0' 같은 표시
     volume_bonus_reason: str = ""      # '거래량 3.20배 ≥ 3.0배 + 양봉 → 가산 +6점'
+    gap_pct: Optional[float] = None    # 전일 종가 대비 갭 (시가·현재가 중 큰 쪽, %)
+    open_gap_pct: Optional[float] = None    # 당일 시가 갭 (%)
+    price_gap_pct: Optional[float] = None   # 현재가 등락률 (%)
     guard: Optional[SymbolGuard] = None
     error: str = ""
 
@@ -372,6 +391,9 @@ class Candidate:
             "ma_short": self.ma_short,
             "ma_mid": self.ma_mid,
             "parts": dict(self.parts),
+            "gap_pct": self.gap_pct,
+            "open_gap_pct": self.open_gap_pct,
+            "price_gap_pct": self.price_gap_pct,
             "supply": self.guard.supply.as_dict() if (self.guard and self.guard.supply) else None,
             "disclosure": (self.guard.disclosure.reason if (self.guard and self.guard.disclosure) else ""),
             "shorts": (self.guard.shorts.reason if (self.guard and self.guard.shorts) else ""),
@@ -402,6 +424,7 @@ class ScanResult:
         return passed + failed
 
     def as_dict(self, top: int = 6) -> Dict[str, Any]:
+        gap_blocked = sum(1 for c in self.candidates if c.code == "gap_fail")
         return {
             "at": self.at,
             "per_order_krw": self.per_order_krw,
@@ -409,6 +432,7 @@ class ScanResult:
             "skipped": self.skipped,
             "count": len(self.candidates),
             "passed": len(self.passers),
+            "gap_blocked": gap_blocked,
             "winner": self.winner.as_dict() if self.winner else None,
             "top": [c.as_dict() for c in self.ranking[:max(1, top)]],
         }
@@ -440,6 +464,8 @@ class Scanner:
         bonus_max: float = 8.0,
         volume_bonus_points: float = 6.0,
         volume_bonus_ratio: float = 3.0,
+        open_gap_enabled: bool = True,
+        max_open_gap_pct: float = 5.0,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = now_kst,
@@ -464,6 +490,8 @@ class Scanner:
         self.bonus_max = float(bonus_max)
         self.volume_bonus_points = max(0.0, float(volume_bonus_points or 0.0))
         self.volume_bonus_ratio = float(volume_bonus_ratio or 0.0)
+        self.open_gap_enabled = bool(open_gap_enabled)
+        self.max_open_gap_pct = max(0.0, float(max_open_gap_pct or 0.0))
         self._sleep = sleep
         self._clock = clock
         self._now = now
@@ -551,6 +579,20 @@ class Scanner:
             cand.code = "price_over"
             cand.reason = (f"현재가 {price:,.0f}원 > 1회 한도 {per_order_krw:,}원 — 1주도 살 수 없음")
             return cand
+
+        # ①-2 시초가 갭상승(+5% 이상) 추격 방지 — 시가·현재가가 전일 종가 대비 +5% 이상이면 SKIP
+        if self.open_gap_enabled and self.max_open_gap_pct > 0:
+            prev_close, day_open = gap_context_from_candles(candle_rows)
+            gap = evaluate_open_gap(price, prev_close, day_open, enabled=True,
+                                    max_gap_pct=self.max_open_gap_pct)
+            cand.gap_pct = gap.gap_pct
+            cand.open_gap_pct = gap.open_gap_pct
+            cand.price_gap_pct = gap.price_gap_pct
+            if gap.blocked:
+                cand.ok = False
+                cand.code = "gap_fail"
+                cand.reason = gap.reason
+                return cand
 
         # ②③④ 필터
         cand.ok = bool(decision.ok)
@@ -693,6 +735,12 @@ class DemoMarket:
         # 마지막 봉 거래량은 오늘 봉 — 일부 종목은 급증(2~4배)하도록 흔들어 둔다
         # (거래량 3배↑ 양봉 가산점도 데모에서 확인할 수 있게 3배 이상이 몇 종목 나온다)
         rows[-1]["volume"] = round(base_volume * (0.5 + rnd() * 3.5), 0)
+        # 일부 종목은 시초가가 전일 종가 대비 +5% 이상 갭상승으로 열린 것으로 만든다 —
+        # 시초가 갭상승 추격 방지(SKIP gap_fail)를 데모에서도 확인할 수 있게.
+        if len(rows) >= 2 and rnd() < 0.12:
+            gap_open = round(rows[-2]["close"] * (1.0 + 0.055 + rnd() * 0.03), 2)
+            rows[-1]["open"] = gap_open
+            rows[-1]["high"] = max(rows[-1]["high"], gap_open)
         # 기준가가 있으면 '마지막 종가 = 그 가격'이 되도록 전체 경로를 맞춘다(표시가 현실과 가깝게)
         target = self.base_prices.get(symbol)
         if target and rows and rows[-1]["close"] > 0:
@@ -751,6 +799,8 @@ def build_scanner(settings, broker: Any = None, *, demo: bool = False,
         volume_bonus_points=float(getattr(settings, "volume_bonus_points", 6.0) or 0.0)
         if bool(getattr(settings, "volume_bonus_enabled", True)) else 0.0,
         volume_bonus_ratio=float(getattr(settings, "volume_bonus_ratio", 3.0) or 0.0),
+        open_gap_enabled=bool(getattr(settings, "open_gap_enabled", True)),
+        max_open_gap_pct=float(getattr(settings, "max_open_gap_pct", 5.0) or 0.0),
         sleep=sleep,
     )
 

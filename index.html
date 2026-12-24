@@ -758,7 +758,20 @@
             </div>
 
             <div class="card">
-              <h2><span class="n">09</span>다종목 후보 순위<span class="right" id="dScanMeta">—</span></h2>
+              <h2><span class="n">09</span>장전 관심 후보 <span class="badge acc" style="font-size:9px">08:30~09:00 · 주문 없음</span><span class="right" id="pmMeta">—</span></h2>
+              <p class="lead" style="margin-bottom:10px">장전(<b>08:30~09:00</b>)에 관심종목의 <b>전일 종가</b> 기준 추세·거래량·팩터를 미리 훑어 <b>오늘의 장전 관심 후보 상위 10개</b>를 준비합니다. <b>장전에는 주문하지 않습니다</b> — 신규 매수는 09:05~11:30 창에서만.</p>
+              <div class="tw">
+                <table>
+                  <thead><tr><th>순위</th><th>종목 · 전일 종가</th><th>등락 · 추세</th><th>팩터+가산</th><th>판정</th></tr></thead>
+                  <tbody id="pmBody"><tr><td colspan="5" class="muted">계산 중…</td></tr></tbody>
+                </table>
+              </div>
+              <div id="pmNote"></div>
+              <p class="hint">노트북 엔진이 돌고 있으면 <span class="mono">status.json → premarket</span>(<span class="mono">/api/premarket</span>)을 그대로 보여 줍니다. 지금은 <b id="pmSrc">시뮬레이션</b>입니다 · 수동 1회: <span class="mono">python bot.py --premarket</span></p>
+            </div>
+
+            <div class="card">
+              <h2><span class="n">10</span>다종목 후보 순위<span class="right" id="dScanMeta">—</span></h2>
               <div class="switchrow" style="padding-top:0">
                 <div><div class="t">다종목 스캐너 <span class="mono" style="font-size:10px;color:var(--sub)">SCANNER_ENABLED</span></div><div class="d" id="dScanDesc">보유가 없을 때만 관심종목을 훑어 팩터+가산 1등으로 진입</div></div>
                 <label class="sw"><input type="checkbox" id="d-scanner" aria-label="다종목 스캐너"><span></span></label>
@@ -778,13 +791,13 @@
             </div>
 
             <div class="card">
-              <h2><span class="n">10</span>안전장치 상태<span class="right" id="guardRight">수급 · 공시 · 경제캘린더</span></h2>
+              <h2><span class="n">11</span>안전장치 상태<span class="right" id="guardRight">수급 · 공시 · 경제캘린더</span></h2>
               <div class="checklist" id="dGuard"></div>
               <p class="hint">켜고 끄는 곳은 <b>전략 설계 → G 진입 필터</b>입니다. PC 엔진은 <span class="mono">python bot.py --guards</span> 로 같은 내용을 실데이터로 점검합니다.</p>
             </div>
 
             <div class="card">
-              <h2><span class="n">11</span>무료 사이트 바로가기<span class="right">국내주식 단타에 쓰는 곳</span></h2>
+              <h2><span class="n">12</span>무료 사이트 바로가기<span class="right">국내주식 단타에 쓰는 곳</span></h2>
               <p class="lead" style="margin-bottom:10px">“주식투자 무료 사이트 TOP15” 중 <b>국내 단타</b>에 바로 쓰는 곳만 골랐습니다. 새 탭에서 열립니다.</p>
               <div class="sites">
                 <a href="http://data.krx.co.kr/" target="_blank" rel="noopener noreferrer"><span class="tag">① 수급</span><b>KRX 정보데이터시스템</b><span class="u">data.krx.co.kr</span><span class="d">외국인·기관 순매수, 공매도 잔고 — 수급 가산점의 원자료</span></a>
@@ -915,7 +928,7 @@
 
             <div class="card">
               <h2><span class="n">G</span>진입 필터 <span class="right" id="filterRight">—</span></h2>
-              <p class="lead" style="margin-bottom:10px">사기 전에 자리를 봅니다. 세 필터를 모두 통과하고 <b>집중 매수 시간대</b> 안일 때만 신규 진입하며, <b>청산은 막지 않습니다</b>.</p>
+              <p class="lead" style="margin-bottom:10px">사기 전에 자리를 봅니다. 세 필터를 모두 통과하고 <b>집중 매수 시간대</b> 안이며 <b>시초가 갭상승(+5% 이상) 과열</b>이 아닐 때만 신규 진입하며, <b>청산은 막지 않습니다</b>.</p>
 
               <div class="switchrow">
                 <div><div class="t">상승 추세 필터</div><div class="d">현재가 &gt; <b>20일선</b> 그리고 현재가 &gt; <b>60일선</b>일 때만 진입 — 둘 중 하나 아래면 거릅니다 (정배열·150일선은 요구 안 함)</div></div>
@@ -951,6 +964,16 @@
                   <div class="inp sm" style="flex:1"><input id="f-buywin-end" type="time" value="11:30" aria-label="집중 매수 끝 시간"></div>
                 </div>
                 <p class="hint">이 시간대 밖에서는 <b>신규 매수만</b> 보류합니다(<span class="mono">BUY_WINDOW_ENABLED</span> · 상태/일지 <span class="mono">FILTER</span> · <span class="mono">time_fail</span>). 보유 종목의 청산은 장중 내내 돕니다.</p>
+              </div>
+
+              <div class="switchrow">
+                <div><div class="t">시초가 갭상승 추격 방지 <span class="badge acc" style="font-size:9px" id="gapBadge">+5.0%↑ SKIP</span></div><div class="d">당일 시가(또는 현재가)가 전일 종가 대비 <b id="gapMaxLabel">+5.0%</b> 이상 갭상승으로 떴으면 <b>고점 추격 매수를 하지 않습니다</b> — <span class="mono">SKIP · gap_fail · 시초가 갭상승 과열</span></div></div>
+                <label class="sw"><input type="checkbox" id="f-gap" aria-label="시초가 갭상승 추격 방지"><span></span></label>
+              </div>
+              <div class="field" id="gapWrap">
+                <div class="lab">갭상승 기준 (전일 종가 대비) <span class="v" id="gapMaxVal">+5.0%</span></div>
+                <input type="range" id="f-gapmax" min="1" max="15" step="0.5" aria-label="시초가 갭상승 기준">
+                <p class="hint">시가 갭과 현재가 등락률 중 <b>더 큰 쪽</b>이 기준 이상이면 진입하지 않습니다(<span class="mono">OPEN_GAP_ENABLED</span> · <span class="mono">MAX_OPEN_GAP_PCT=5.0</span>). 신규 진입만 막고 보유 청산은 그대로입니다.</p>
               </div>
 
               <div class="hr"></div>
@@ -1508,6 +1531,8 @@ var S = {
   buyWindow: lsGet('buyWindow','1') === '1',
   buyStart: /^\d{2}:\d{2}$/.test(lsGet('buyStart','09:05')) ? lsGet('buyStart','09:05') : '09:05',
   buyEnd: /^\d{2}:\d{2}$/.test(lsGet('buyEndV2','11:30')) ? lsGet('buyEndV2','11:30') : '11:30',
+  gapFilter: lsGet('gapFilter','1') === '1',
+  gapMax: num(lsGet('gapMax',5),5),
   supplyFilter: lsGet('supplyFilter','1') === '1',
   supplyBonus: num(lsGet('supplyBonus',8),8),
   vol3Bonus: lsGet('vol3Bonus','1') === '1',
@@ -1628,6 +1653,7 @@ function save(){
   lsSet('trendFilter', S.trendFilter?'1':'0'); lsSet('volFilter', S.volFilter?'1':'0');
   lsSet('volRatioV2', S.volRatio); lsSet('qlibFactor', S.qlibFactor?'1':'0'); lsSet('qlibMinV2', S.qlibMin);
   lsSet('supplyFilter', S.supplyFilter?'1':'0'); lsSet('supplyBonus', S.supplyBonus);
+  lsSet('gapFilter', S.gapFilter?'1':'0'); lsSet('gapMax', S.gapMax);
   lsSet('vol3Bonus', S.vol3Bonus?'1':'0'); lsSet('vol3Pts', S.vol3Pts);
   lsSet('shortsAvoid', S.shortsAvoid?'1':'0'); lsSet('shortsMax', S.shortsMax); lsSet('shortsList', S.shortsList);
   lsSet('dartFilter', S.dartFilter?'1':'0'); lsSet('blockList', S.blockList);
@@ -2069,6 +2095,7 @@ function filterLabelOf(){
   if (S.volFilter) on.push('거래량');
   if (S.qlibFactor) on.push('팩터');
   if (S.buyWindow) on.push('시간대');
+  if (S.gapFilter) on.push('갭상승');
   if (S.supplyFilter) on.push('수급');
   if (S.dartFilter) on.push('공시');
   if (S.econFilter) on.push('일정');
@@ -2234,6 +2261,13 @@ function scanSeries(item){
     px = nxt;
   }
   vols[SCAN_DAYS - 1] = bvol * (0.5 + r() * 3.5);   /* 거래량 3배↑ 양봉 가산점이 데모에서도 보이게 2~4배 분포 */
+  /* 일부 종목은 시초가가 전일 종가 대비 +5% 이상 갭상승으로 열린 것으로 만든다
+     — 시초가 갭상승 추격 방지(SKIP · gap_fail)를 데모에서도 보이게. */
+  if (SCAN_DAYS >= 2 && r() < 0.12){
+    var gopen = closes[SCAN_DAYS - 2] * (1 + 0.055 + r() * 0.03);
+    opens[SCAN_DAYS - 1] = gopen;
+    highs[SCAN_DAYS - 1] = Math.max(highs[SCAN_DAYS - 1], gopen);
+  }
   if (item.base && closes[SCAN_DAYS - 1] > 0){
     var k = item.base / closes[SCAN_DAYS - 1];
     for (var j = 0; j < SCAN_DAYS; j++){ closes[j] *= k; highs[j] *= k; lows[j] *= k; opens[j] *= k; }
@@ -2294,6 +2328,21 @@ function scanMetrics(item){
   if (S.trendFilter && !trendOk) fails.push('추세');
   if (S.volFilter && !(ratio != null && ratio >= S.volRatio)) fails.push('거래량');
   if (S.qlibFactor && score < S.qlibMin) fails.push('팩터');
+  /* 시초가 갭상승(+5% 이상) 추격 방지 — 시가 갭과 현재가 등락률(전일 종가 대비) 중 큰 쪽.
+     엔진 filters.evaluate_open_gap · MAX_OPEN_GAP_PCT 와 같은 규칙. */
+  var prevClose = n >= 2 ? closes[n - 2] : 0;
+  var dayOpen = s.opens[n - 1] || 0;
+  var openGap = null, priceGap = null, gapPct = null, gapBlocked = false, gapReason = '';
+  if (prevClose > 0){
+    openGap = dayOpen > 0 ? (dayOpen / prevClose - 1) * 100 : null;
+    priceGap = (price / prevClose - 1) * 100;
+    gapPct = Math.max(openGap == null ? -1e9 : openGap, priceGap);
+    var gapLimitTxt = '+' + (S.gapMax % 1 ? S.gapMax.toFixed(1) : S.gapMax.toFixed(0)) + '%';
+    gapBlocked = S.gapFilter && S.gapMax > 0 && gapPct >= S.gapMax;
+    if (gapBlocked) gapReason = '시초가 갭상승 과열(+' + gapPct.toFixed(1) + '% >= ' + gapLimitTxt + ')';
+  }
+  if (gapBlocked) fails.push('갭과열');
+  var prevChange = prevClose > 0 ? (closes[n - 1] / prevClose - 1) * 100 : null;
   var sup = supplyOf(item, s);
   var bonus = S.supplyFilter ? sup.bonus : 0;
   var disclosed = S.dartFilter && codesOf(S.blockList).indexOf(item.code) >= 0;
@@ -2306,7 +2355,7 @@ function scanMetrics(item){
     shortRatio = Math.round(sr() * 140) / 10;      // 0 ~ 14% (가상)
     if (shortRatio >= S.shortsMax) fails.push('공매도');
   }
-  var why = !affordable ? '한도 초과' : (fails.length ? fails.join('·') : '');
+  var why = !affordable ? '한도 초과' : (gapBlocked ? gapReason : (fails.length ? fails.join('·') : ''));
   var volBonus = (S.vol3Bonus && S.vol3Pts > 0 && affordable && !fails.length &&
                   ratio != null && ratio >= VOL3_BONUS_RATIO && bullish) ? S.vol3Pts : 0;
   return {
@@ -2314,6 +2363,8 @@ function scanMetrics(item){
     trendOk: trendOk, ratio: ratio, score: score, bonus: bonus, volBonus: volBonus, bullish: bullish,
     total: score + bonus + volBonus, supply: sup, shortRatio: shortRatio,
     disclosed: disclosed, shorted: shorted,
+    prevClose: prevClose || null, prevChange: prevChange, openGap: openGap, priceGap: priceGap,
+    gapPct: gapPct, gapBlocked: gapBlocked, gapReason: gapReason,
     affordable: affordable, ok: affordable && !fails.length, why: why, rank: 0
   };
 }
@@ -2331,10 +2382,11 @@ function scanData(){
 
 /* 52종목 전체 요약 — 통과·탈락 사유별 개수(탈락 사유는 서로 겹칠 수 있다) */
 function scanTally(rows){
-  var t = { total: rows.length, pass: 0, over: 0, trend: 0, volume: 0, factor: 0, news: 0, shortage: 0 };
+  var t = { total: rows.length, pass: 0, over: 0, trend: 0, volume: 0, factor: 0, gap: 0, news: 0, shortage: 0 };
   rows.forEach(function(r){
     if (r.ok){ t.pass++; return; }
     if (!r.affordable){ t.over++; return; }
+    if (r.gapBlocked) t.gap++;
     if (S.trendFilter && !r.trendOk) t.trend++;
     if (S.volFilter && !(r.ratio != null && r.ratio >= S.volRatio)) t.volume++;
     if (S.qlibFactor && r.score < S.qlibMin) t.factor++;
@@ -2389,7 +2441,7 @@ function scanRowsHtml(data, cols, limit, compact){
       '상위 <b>' + shown.length + '</b>개만 표시 — <b>전체 ' + t.total + '종목 요약</b>: ' +
       '<b class="ok">통과 ' + t.pass + '</b> · 한도 초과 ' + t.over + ' · 추세 탈락 ' + t.trend +
       ' · 거래량 탈락 ' + t.volume + ' · 팩터 탈락 ' + t.factor +
-      ' · 공시 차단 ' + t.news + ' · 공매도 ' + t.shortage +
+      ' · 갭과열 차단 ' + t.gap + ' · 공시 차단 ' + t.news + ' · 공매도 ' + t.shortage +
       ' <span class="sm">(탈락 사유는 겹칠 수 있음)</span></td></tr>';
   }
   return html;
@@ -2453,9 +2505,84 @@ function renderScan(){
       ((w.bonus || w.volBonus) ? ' = ' + Math.round(w.total) + '점' : '') +
       '</b> — 1회 한도로 <b>' + qty + '주</b>까지 살 수 있습니다. 보유가 생기면 스캔을 멈추고 그 종목만 관리합니다.</div></div>';
   }
+  if (on && data.tally && data.tally.gap){
+    note += '<div class="note warn"><span class="ic">!</span><div><b>시초가 갭상승 과열 SKIP ' + data.tally.gap + '종목</b> — 당일 시가(또는 현재가)가 전일 종가 대비 +' + S.gapMax.toFixed(1) +
+      '% 이상이라 고점 추격 매수를 하지 않습니다(<span class="mono">gap_fail · 시초가 갭상승 과열</span>).</div></div>';
+  }
   $('scanWinner').innerHTML = note;
   $('dScanWinner').innerHTML = note;
   renderGuards();
+}
+
+/* ════════════════════════════════════════════════
+   4-c. 장전 관심 후보 — 08:30~09:00 · 전일 종가 기준 · 주문 없음
+   엔진(trader/premarket.py)과 같은 규칙: API 면 status.premarket 그대로, 데모면 가상 스캔 상위
+   ════════════════════════════════════════════════ */
+function premarketRows(){
+  var st = (TERM.api && TERM.status) ? TERM.status.premarket : null;
+  if (st && st.enabled === false) return { api:true, enabled:false, rows:[] };
+  if (TERM.api && TERM.status && !st) return { api:true, enabled:true, window:{start:'08:30', end:'09:00', active:false}, rows:[],
+             passed:0, evaluated:0, count:0, at:null, date:'' };
+  if (st && st.enabled && st.at && st.top && st.top.length){
+    return { api:true, enabled:true, window:st.window || {}, rows:st.top, passed:st.passed || 0,
+             evaluated:st.evaluated || 0, count:st.count || 0, at:st.at, date:st.date || '' };
+  }
+  if (st && st.enabled) return { api:true, enabled:true, window:st.window || {}, rows:[],
+             passed:st.passed || 0, evaluated:st.evaluated || 0, count:st.count || 0, at:st.at || null, date:st.date || '' };
+  /* 데모 — 가상 시세의 마지막 봉을 전일 종가로 보고, 통과 종목 먼저 · (팩터+가산) 점수 순 */
+  var data = scanData();
+  var rows = data.rows.slice(0, 10).map(function(r, i){
+    return { rank:i + 1, code:r.code, name:r.name, prev_close:r.price, prev_change_pct:r.prevChange,
+             trend_ok:r.trendOk, volume_ratio:r.ratio, volume_ok:r.ratio != null && r.ratio >= S.volRatio,
+             factor_score:r.score, factor_ok:r.score >= S.qlibMin, volume_bonus:r.volBonus,
+             total_score:r.total, ok:r.ok, reason:(r.why || '') };
+  });
+  return { api:false, enabled:true, window:{start:'08:30', end:'09:00', active:false}, rows:rows,
+           passed:data.passed.length, evaluated:data.items.length, count:data.items.length, at:null, date:todayIso() };
+}
+
+function renderPremarket(){
+  var body = $('pmBody'); if (!body) return;
+  var pm = premarketRows();
+  var meta = $('pmMeta'), note = $('pmNote'), src = $('pmSrc');
+  if (src) src.textContent = pm.api ? 'LOCAL API (status.premarket)' : '데모 가상 시세';
+  if (!pm.enabled){
+    meta.textContent = '꺼짐';
+    body.innerHTML = '<tr><td colspan="5" class="muted">장전 후보 미리 뽑기가 꺼져 있습니다(PREMARKET_ENABLED=false).</td></tr>';
+    note.innerHTML = '';
+    return;
+  }
+  var w = pm.window || {};
+  meta.textContent = (w.start || '08:30') + '~' + (w.end || '09:00') + (w.active ? ' · 장전 진행 중' : '') +
+    (pm.api && pm.at ? ' · ' + String(pm.at).slice(5, 16) : '');
+  var rows = pm.rows || [];
+  if (!rows.length){
+    body.innerHTML = '<tr><td colspan="5" class="muted">아직 장전 브리핑이 없습니다 — 08:30~09:00 에 봇이 돌면 자동으로 채워집니다 (python bot.py --premarket).</td></tr>';
+    note.innerHTML = '<div class="note"><span class="ic">i</span><div>관심종목 ' + (pm.count || parseWatchItems(S.watchlist).length) +
+      '개 · <b>장전에는 주문하지 않습니다</b>. 신규 매수는 09:05~11:30 창에서만.</div></div>';
+    return;
+  }
+  body.innerHTML = rows.map(function(r, i){
+    var rank = r.rank || (i + 1);
+    var ok = !!r.ok;
+    var hl = (ok && rank === 1) ? ' style="background:var(--accent-weak)"' : '';
+    var chg = (r.prev_change_pct != null) ? ((Number(r.prev_change_pct) >= 0 ? '+' : '') + Number(r.prev_change_pct).toFixed(1) + '%') : '—';
+    var chgCls = Number(r.prev_change_pct) > 0 ? 'up' : (Number(r.prev_change_pct) < 0 ? 'down' : '');
+    var ratio = (r.volume_ratio != null) ? Number(r.volume_ratio).toFixed(2) + '배' : '—';
+    var score = (r.factor_score != null) ? Math.round(Number(r.factor_score)) + '점' : '—';
+    if (r.volume_bonus) score += '+' + Math.round(Number(r.volume_bonus));
+    var verdict = ok ? '<span class="badge ok">관심 후보 ✓</span>'
+                     : '<span class="badge warn" title="' + escHtml(r.reason || '') + '">조건 미달</span>';
+    return '<tr' + hl + '>' +
+      '<td class="mono">' + (rank === 1 && ok ? '<span class="badge acc">1</span>' : rank) + '</td>' +
+      '<td>' + escHtml(r.name || r.code) + '<span class="sm">' + fmt(Number(r.prev_close || 0)) + '원 · ' + escHtml(r.code) + '</span></td>' +
+      '<td class="mono ' + chgCls + '">' + chg + '<span class="sm ' + (r.trend_ok ? 'up' : 'down') + '">' + (r.trend_ok ? '통과' : '막힘') + ' · ' + ratio + '</span></td>' +
+      '<td class="mono">' + score + '</td>' +
+      '<td>' + verdict + '</td></tr>';
+  }).join('');
+  note.innerHTML = '<div class="note ' + (pm.passed ? 'ok' : 'warn') + '"><span class="ic">' + (pm.passed ? '✓' : '!') + '</span><div>' +
+    '<b>필터 통과 ' + pm.passed + '/' + pm.evaluated + '종목</b> · 상위 ' + rows.length + '개 준비 · <b>장전 주문 없음</b>' +
+    (pm.date ? ' · ' + escHtml(pm.date) : '') + ' — 09:05 매수 창이 열리면 이 후보들이 스캐너(추세·거래량·팩터·시초가 갭상승)를 통과해야 실제 진입합니다.</div></div>';
 }
 
 /* 안전장치 — 카드 G(전략 설계) · 대시보드 요약 · 사이드바를 한 번에 그린다 */
@@ -2733,8 +2860,11 @@ function renderDash(){
     { ok:true, t:'토스증권 Open API 스펙 반영', d:'OAuth2 · X-Tossinvest-Account · 지정가 주문 · 429 백오프' },
     { ok:S.rate >= 0.1, t:'API rate limit', d:'요청 간 ' + S.rate.toFixed(2) + '초 ≈ ' + (1/Math.max(S.rate,0.05)).toFixed(1) + '회/초' },
     { ok:plan.qty > 0, t:'1회 주문 한도', d:won(S.maxOrder) + (plan.qty ? ' · 1차 ' + plan.levels[0].qty + '주' : ' · 1주도 못 삽니다') },
-    { ok:(S.trendFilter || S.volFilter || S.qlibFactor), t:'진입 필터', d:filterLabelOf() + ' · 가상 ' + S.days + '일 중 ' +
-        (md.list.reduce(function(a,x){ return a + x.filterDays; }, 0) / md.list.length).toFixed(1) + '일 진입 차단' }
+    { ok:(S.trendFilter || S.volFilter || S.qlibFactor || S.gapFilter), t:'진입 필터', d:filterLabelOf() + ' · 가상 ' + S.days + '일 중 ' +
+        (md.list.reduce(function(a,x){ return a + x.filterDays; }, 0) / md.list.length).toFixed(1) + '일 진입 차단' },
+    { ok:!S.gapFilter || S.gapMax > 0, t:'시초가 갭상승 추격 방지', d: (S.gapFilter && S.gapMax > 0)
+        ? ('시가·현재가가 전일 종가 대비 +' + S.gapMax.toFixed(1) + '% 이상이면 SKIP — 시초가 갭상승 과열 · gap_fail')
+        : '꺼짐 — 갭상승 종목도 추격 매수' }
   ];
   $('sysStatus').innerHTML = sys.map(function(x){
     return '<div class="checkitem"><span class="ic ' + (x.ok?'ok':'warn') + '">' + (x.ok?'✓':'!') + '</span><div><div class="t">' + x.t + '</div><div class="d">' + x.d + '</div></div></div>';
@@ -2755,8 +2885,9 @@ function renderDash(){
       '<div class="row just" style="margin-top:4px"><span class="muted">총 투입</span><b class="mono">' + won(plan.invested) + '</b></div>' +
       '<div class="row just" style="margin-top:6px"><span class="muted">진입 조건</span><b class="mono" style="font-size:11px;text-align:right">' +
         (S.trendFilter ? '20&gt;60일선 ' : '') + (S.volFilter ? '거래량×' + S.volRatio.toFixed(1) + ' ' : '') +
-        (S.qlibFactor ? '팩터' + S.qlibMin + '점' : '') +
-        ((S.trendFilter||S.volFilter||S.qlibFactor) ? '' : '없음(전부 꺼짐)') + '</b></div>' +
+        (S.qlibFactor ? '팩터' + S.qlibMin + '점 ' : '') +
+        (S.gapFilter ? '갭+' + S.gapMax.toFixed(1) + '%↑SKIP ' : '') +
+        ((S.trendFilter||S.volFilter||S.qlibFactor||S.gapFilter) ? '' : '없음(전부 꺼짐)') + '</b></div>' +
       '<div class="row just" style="margin-top:4px"><span class="muted">안전장치</span><b class="mono" style="font-size:11px;text-align:right">' +
         (S.supplyFilter ? '수급+' + S.supplyBonus + ' ' : '') + (S.shortsAvoid ? '공매도 ' : '') +
         (S.dartFilter ? '공시 ' : '') + (S.econFilter ? '일정(' + (econState().caution ? '주의' : '평온') + ')' : '') +
@@ -2764,6 +2895,7 @@ function renderDash(){
   }
 
   renderScan();
+  renderPremarket();
   renderTerminal();
 }
 
@@ -2812,6 +2944,13 @@ function renderStrategy(){
   $('f-vol').checked = S.volFilter;
   $('f-qlib').checked = S.qlibFactor;
   $('f-buywin').checked = S.buyWindow;
+  $('f-gap').checked = S.gapFilter;
+  $('f-gapmax').value = S.gapMax;
+  fillRange($('f-gapmax'));
+  $('gapMaxVal').textContent = '+' + S.gapMax.toFixed(1) + '%';
+  $('gapMaxLabel').textContent = '+' + S.gapMax.toFixed(1) + '%';
+  $('gapBadge').textContent = '+' + S.gapMax.toFixed(1) + '%↑ SKIP';
+  $('gapWrap').className = 'field' + ((S.gapFilter && S.gapMax > 0) ? '' : ' dim');
   $('f-buywin-start').value = S.buyStart;
   $('f-buywin-end').value = S.buyEnd;
   $('buyWinWrap').className = 'field' + (S.buyWindow ? '' : ' dim');
@@ -2830,7 +2969,7 @@ function renderStrategy(){
   $('volWrap').className = 'field' + (S.volFilter ? '' : ' dim');
   $('qlibWrap').className = 'field' + (S.qlibFactor ? '' : ' dim');
   $('filterRight').textContent = filterLabelOf();
-  $('filterRight').className = 'right' + ((S.trendFilter||S.volFilter||S.qlibFactor) ? '' : ' warn');
+  $('filterRight').className = 'right' + ((S.trendFilter||S.volFilter||S.qlibFactor||S.gapFilter) ? '' : ' warn');
 
   $('baseFmt').textContent = won(S.base);
   $('perBuyFmt').textContent = won(S.perBuy);
@@ -3194,6 +3333,18 @@ function envText(){
     'BUY_WINDOW_ENABLED=' + (S.buyWindow ? 'true' : 'false'),
     'BUY_WINDOW_START=' + S.buyStart,
     'BUY_WINDOW_END=' + S.buyEnd,
+    '',
+    '# ── 시초가 갭상승(+5% 이상) 추격 방지 ──',
+    '# 시가·현재가가 전일 종가 대비 MAX_OPEN_GAP_PCT 이상이면 SKIP(gap_fail · 시초가 갭상승 과열)',
+    'OPEN_GAP_ENABLED=' + (S.gapFilter ? 'true' : 'false'),
+    'MAX_OPEN_GAP_PCT=' + S.gapMax.toFixed(1),
+    '',
+    '# ── 장전 후보 미리 뽑기 (08:30~09:00 · 전일 종가 기준 · 주문 없음) ──',
+    'PREMARKET_ENABLED=true',
+    'PREMARKET_START=08:30',
+    'PREMARKET_END=09:00',
+    'PREMARKET_TOP=10',
+    'PREMARKET_INTERVAL_SECONDS=300',
     '',
     '# ── 안전장치 ① 수급 · 공매도 · 거래상태 ──',
     '# 외국인·기관 순매수 종목에 팩터 점수 가산점(최대 +' + S.supplyBonus + '점), 거래정지 종목 제외',
@@ -3904,11 +4055,19 @@ function renderApiTerminal(sess){
   if (curve.length < 2) curve.push(dayPnl);
   drawPnlChart(curve, pos);
   var rk = st.risk || {};
+  var og = st.open_gap || null;
+  var ogTxt = '꺼짐', ogCls = '';
+  if (og && og.enabled){
+    var ogPct = (og.gap_pct != null) ? ((Number(og.gap_pct) >= 0 ? '+' : '') + Number(og.gap_pct).toFixed(1) + '%') : '';
+    ogTxt = og.ok ? ('통과 ' + ogPct) : ('SKIP ' + ogPct);
+    ogCls = og.ok ? 'up' : 'down';
+  }
   $('pnlStats').innerHTML =
     '<div class="pst"><div class="k">평가금액</div><div class="v">₩' + fmt(Number(st.equity || 0)) + '</div></div>' +
     '<div class="pst"><div class="k">오늘 손익률</div><div class="v ' + (pos ? 'up' : 'down') + '">' + pct(Number(st.day_pnl_pct || 0), 2) + '</div></div>' +
     '<div class="pst"><div class="k">킬스위치</div><div class="v ' + (rk.halted ? 'down' : 'up') + '">' + (rk.halted ? '작동' : '정상') + '</div></div>' +
-    '<div class="pst"><div class="k">스캐너</div><div class="v">' + ((st.scanner && st.scanner.count) || '—') + '종목 · ' + ((st.scanner && st.scanner.passed) || 0) + '통과</div></div>';
+    '<div class="pst"><div class="k">스캐너</div><div class="v">' + ((st.scanner && st.scanner.count) || '—') + '종목 · ' + ((st.scanner && st.scanner.passed) || 0) + '통과</div></div>' +
+    '<div class="pst"><div class="k">시초가 갭상승</div><div class="v ' + ogCls + '">' + ogTxt + '</div></div>';
 
   /* 포지션 — 로컬 상태 */
   var qty = Number(st.qty || 0), avgP = Number(st.avg_price || 0);
@@ -4086,6 +4245,7 @@ function pollApi(){
     renderHeader();
     renderTerminal();
     renderRail();
+    renderPremarket();
   }, function(){
     if (TERM.api){
       TERM.api = false; TERM.status = null; TERM.journal = [];
@@ -4371,6 +4531,17 @@ function bind(){
     S.buyWindow = this.checked; save(); renderStrategy(); renderDash(); renderEnv();
     toast(S.buyWindow ? '집중 매수 시간대를 켰습니다 — ' + S.buyStart + '~' + S.buyEnd + ' 신규 매수만' : '집중 매수 시간대를 껐습니다 — 장중 내내 신규 매수');
   });
+  $('f-gap').addEventListener('change', function(){
+    S.gapFilter = this.checked; CACHE = {}; save(); renderStrategy(); renderDash(); renderEnv();
+    toast(S.gapFilter ? '시초가 갭상승 추격 방지를 켰습니다 — +' + S.gapMax.toFixed(1) + '% 이상이면 SKIP(gap_fail)' : '시초가 갭상승 추격 방지를 껐습니다 — 갭상승 종목도 추격 매수');
+  });
+  $('f-gapmax').addEventListener('input', function(){
+    S.gapMax = parseFloat(this.value) || 5; fillRange(this); CACHE = {}; save();
+    $('gapMaxVal').textContent = '+' + S.gapMax.toFixed(1) + '%';
+    $('gapMaxLabel').textContent = '+' + S.gapMax.toFixed(1) + '%';
+    $('gapBadge').textContent = '+' + S.gapMax.toFixed(1) + '%↑ SKIP';
+    renderStrategy(); renderDash(); renderEnv();
+  });
   ['f-buywin-start', 'f-buywin-end'].forEach(function(id){
     $(id).addEventListener('change', function(){
       var v = /^\d{2}:\d{2}$/.test(this.value) ? this.value : (id === 'f-buywin-start' ? '09:05' : '11:30');
@@ -4503,7 +4674,7 @@ function bind(){
   $('copyEnv').addEventListener('click', function(){ copyText(envText(), '.env 내용을 복사했습니다'); });
   $('downloadEnv').addEventListener('click', function(){ download('.env', envText()); });
   $('copyCmd').addEventListener('click', function(){
-    copyText('cd trader\npython -m pip install -r requirements.txt\npython bot.py --check\npython bot.py --plan\npython bot.py --signal\npython bot.py --backtest --days 60\npython bot.py --run', 'PC 실행 명령을 복사했습니다');
+    copyText('cd trader\npython -m pip install -r requirements.txt\npython bot.py --check\npython bot.py --premarket\npython bot.py --plan\npython bot.py --signal\npython bot.py --backtest --days 60\npython bot.py --run', 'PC 실행 명령을 복사했습니다');
   });
 
   // 터미널 컨트롤 — 모드 전환 · 일시정지 · 수동 스캔 · 비상 정지

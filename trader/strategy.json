@@ -29,7 +29,20 @@
       "min_score": 50,
       "weights": { "momentum": 0.4, "efficiency": 0.3, "range": 0.3 },
       "_note": "qlib Alpha158 경량판 — 5/20일 모멘텀 · 변동성 대비 효율 · 20일 레인지 위치를 0~100점으로 합산 (기준 50점, 2026-12-21 55→50 완화)"
+    },
+    "open_gap": {
+      "enabled": true,
+      "max_open_gap_pct": 5.0,
+      "_note": "시초가 갭상승(+5% 이상) 추격 방지 — 당일 시가(또는 현재가)가 전일 종가 대비 +5.0% 이상이면 진입하지 않습니다(SKIP gap_fail · '시초가 갭상승 과열(+X.X% >= +5%)'). 2026-12-25 추가 · env OPEN_GAP_ENABLED · MAX_OPEN_GAP_PCT"
     }
+  },
+  "premarket": {
+    "enabled": true,
+    "start": "08:30",
+    "end": "09:00",
+    "top": 10,
+    "interval_seconds": 300,
+    "_note": "장전 후보 미리 뽑기(2026-12-25) — 08:30~09:00 에 관심종목 52개의 전일 종가 기준 추세·거래량·팩터를 미리 훑어 상위 10개를 state/premarket.json · status.json.premarket · server.py /api/premarket 에 남깁니다. 장전에는 주문하지 않습니다(신규 매수는 09:05~11:30). env PREMARKET_ENABLED · PREMARKET_START · PREMARKET_END · PREMARKET_TOP · PREMARKET_INTERVAL_SECONDS"
   },
   "scanner": {
     "enabled": true,

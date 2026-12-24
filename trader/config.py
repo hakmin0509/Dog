@@ -19,22 +19,36 @@ try:  # 관심종목 타입·기본값 (scanner 는 filters 만 의존한다 —
     from .filters import (
         DEFAULT_BUY_WINDOW_END,
         DEFAULT_BUY_WINDOW_START,
+        DEFAULT_MAX_OPEN_GAP_PCT,
         DEFAULT_TREND_MODE,
         format_hhmm,
         normalize_trend_mode,
         parse_hhmm,
         trend_mode_label,
     )
+    from .premarket import (
+        DEFAULT_PREMARKET_END,
+        DEFAULT_PREMARKET_INTERVAL,
+        DEFAULT_PREMARKET_START,
+        DEFAULT_PREMARKET_TOP,
+    )
     from .scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
 except ImportError:  # pragma: no cover - 단독 실행 경로(python bot.py)
     from filters import (
         DEFAULT_BUY_WINDOW_END,
         DEFAULT_BUY_WINDOW_START,
+        DEFAULT_MAX_OPEN_GAP_PCT,
         DEFAULT_TREND_MODE,
         format_hhmm,
         normalize_trend_mode,
         parse_hhmm,
         trend_mode_label,
+    )
+    from premarket import (
+        DEFAULT_PREMARKET_END,
+        DEFAULT_PREMARKET_INTERVAL,
+        DEFAULT_PREMARKET_START,
+        DEFAULT_PREMARKET_TOP,
     )
     from scanner import WatchItem, default_watchlist, parse_watchlist, watchlist_text
 
@@ -173,6 +187,21 @@ class Settings:
     buy_window_enabled: bool = True
     buy_window_start: str = DEFAULT_BUY_WINDOW_START   # HH:MM (분 포함)
     buy_window_end: str = DEFAULT_BUY_WINDOW_END
+
+    # ── 시초가 갭상승(+5% 이상) 추격 방지 ──────────────
+    # 장 시작 후 진입할 때 당일 시가(또는 현재가)가 전일 종가 대비 MAX_OPEN_GAP_PCT 이상
+    # 갭상승으로 떠 있으면 고점 추격 매수를 하지 않는다(SKIP gap_fail · 2026-12-25 추가).
+    open_gap_enabled: bool = True
+    max_open_gap_pct: float = DEFAULT_MAX_OPEN_GAP_PCT   # 기본 +5.0%
+
+    # ── 장전 후보 미리 뽑기 (08:30~09:00 · 주문 없음) ────
+    # 장전 시간대에 --run 이 돌고 있으면 관심종목의 전일 종가 기준 추세·거래량·팩터를 미리 훑어
+    # '오늘의 장전 관심 후보 상위 N개'를 state/premarket.json · status.json 에 남긴다.
+    premarket_enabled: bool = True
+    premarket_start: str = DEFAULT_PREMARKET_START    # 08:30
+    premarket_end: str = DEFAULT_PREMARKET_END        # 09:00
+    premarket_top: int = DEFAULT_PREMARKET_TOP        # 상위 10개
+    premarket_interval_seconds: float = DEFAULT_PREMARKET_INTERVAL   # 300초마다 다시
 
     # ── 안전장치 ① 수급 (외국인·기관) · 공매도 · 거래상태 ──
     supply_filter_enabled: bool = True       # 수급 가산점을 순위에 반영
@@ -329,6 +358,19 @@ class Settings:
                          "09:05~11:30 처럼 시작 ≤ 끝으로 두세요.")
             elif w_start == w_end:
                 w.append("집중 매수 시간대 시작과 끝이 같아 그 1분에만 신규 매수가 됩니다. 09:05~11:30 정도를 권합니다.")
+        if self.open_gap_enabled and self.max_open_gap_pct <= 0:
+            w.append("시초가 갭상승 필터(MAX_OPEN_GAP_PCT)가 켜져 있는데 기준이 0 이하입니다. 5.0% 정도를 권합니다.")
+        if self.open_gap_enabled and self.max_open_gap_pct > 30:
+            w.append("시초가 갭상승 기준(MAX_OPEN_GAP_PCT)이 30%를 넘습니다. 거의 막지 않는 값입니다.")
+        if self.premarket_enabled:
+            p_start = parse_hhmm(self.premarket_start, -1)
+            p_end = parse_hhmm(self.premarket_end, -1)
+            if p_start < 0 or p_end < 0:
+                w.append("장전 후보 시간대(PREMARKET_START·PREMARKET_END)는 '08:30' 같은 HH:MM 형식이어야 합니다.")
+            elif p_start >= p_end:
+                w.append("장전 후보 시간대는 시작(PREMARKET_START)이 끝(PREMARKET_END)보다 앞서야 합니다. 08:30~09:00 을 권합니다.")
+            if not (1 <= self.premarket_top <= 20):
+                w.append("장전 후보 개수(PREMARKET_TOP)는 1~20 이어야 합니다. 10개 정도를 권합니다.")
         if self.supply_filter_enabled and self.supply_bonus_points <= 0:
             w.append("수급 필터가 켜져 있는데 가산점이 0점입니다. 외국인·기관 순매수를 순위에 반영하지 않습니다.")
         if self.supply_filter_enabled and self.supply_lookback_days < 1:
@@ -374,6 +416,8 @@ class Settings:
             ("qlib 팩터 점수", f"{str(self.qlib_factor_enabled).lower()} "
                           f"({self.qlib_min_score:.0f}점 이상 · 모멘텀40·효율30·레인지30)"),
             ("집중 매수 시간대", self.buy_window_summary()),
+            ("시초가 갭상승 필터", self.open_gap_summary()),
+            ("장전 후보 미리 뽑기", self.premarket_summary()),
             ("다종목 스캐너", self.scanner_summary()),
             ("거래량 3배↑ 양봉 가산점", self.volume_bonus_summary()),
             ("수급 필터(①)", self.supply_summary()),
@@ -407,6 +451,21 @@ class Settings:
             return "꺼짐 · 장중 내내 신규 매수"
         return (f"켜짐 · {self.buy_window_start}~{self.buy_window_end} 에만 신규 매수 "
                 "(손절·익절·트레일링 청산은 장중 내내)")
+
+    def open_gap_summary(self) -> str:
+        """화면·로그 한 줄 — 시초가 갭상승(+5% 이상) 추격 방지 필터."""
+        if not self.open_gap_enabled or self.max_open_gap_pct <= 0:
+            return "꺼짐 · 갭상승 종목도 추격 매수"
+        return (f"켜짐 · 시가·현재가가 전일 종가 대비 +{self.max_open_gap_pct:.1f}% 이상이면 "
+                "SKIP(gap_fail · 시초가 갭상승 과열)")
+
+    def premarket_summary(self) -> str:
+        """화면·로그 한 줄 — 장전 후보 미리 뽑기(08:30~09:00 · 주문 없음)."""
+        if not self.premarket_enabled:
+            return "꺼짐"
+        return (f"켜짐 · {self.premarket_start}~{self.premarket_end} 전일 종가 기준 "
+                f"관심 후보 상위 {self.premarket_top}개 준비 (장전 주문 없음 · "
+                f"{self.premarket_interval_seconds:.0f}초마다 갱신)")
 
     # ── 파생 값 (안전장치) ───────────────────────────
     def supply_summary(self) -> str:
@@ -514,6 +573,13 @@ class Settings:
             buy_window_enabled=_bool(get("BUY_WINDOW_ENABLED"), True),
             buy_window_start=_hhmm(get("BUY_WINDOW_START"), DEFAULT_BUY_WINDOW_START),
             buy_window_end=_hhmm(get("BUY_WINDOW_END"), DEFAULT_BUY_WINDOW_END),
+            open_gap_enabled=_bool(get("OPEN_GAP_ENABLED"), True),
+            max_open_gap_pct=max(0.0, _float(get("MAX_OPEN_GAP_PCT"), DEFAULT_MAX_OPEN_GAP_PCT)),
+            premarket_enabled=_bool(get("PREMARKET_ENABLED"), True),
+            premarket_start=_hhmm(get("PREMARKET_START"), DEFAULT_PREMARKET_START),
+            premarket_end=_hhmm(get("PREMARKET_END"), DEFAULT_PREMARKET_END),
+            premarket_top=max(1, min(20, _int(get("PREMARKET_TOP"), DEFAULT_PREMARKET_TOP))),
+            premarket_interval_seconds=max(0.0, _float(get("PREMARKET_INTERVAL_SECONDS"), DEFAULT_PREMARKET_INTERVAL)),
             supply_filter_enabled=_bool(get("SUPPLY_FILTER_ENABLED"), True),
             supply_bonus_points=max(0.0, _float(get("SUPPLY_BONUS_POINTS"), 8.0)),
             supply_lookback_days=max(1, _int(get("SUPPLY_LOOKBACK_DAYS"), 5)),

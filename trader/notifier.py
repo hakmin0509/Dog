@@ -223,6 +223,39 @@ class TelegramNotifier:
             lines.append(f"남은 보유: {int(remaining)}주")
         return "\n".join(lines)
 
+    def premarket_message(
+        self,
+        day: str,
+        rows: Optional[List[dict]] = None,
+        *,
+        passed: int = 0,
+        count: int = 0,
+        top: int = 5,
+    ) -> str:
+        """장전 후보 요약 — 08:30~09:00 전일 종가 기준 상위 후보(주문 없음)."""
+        rows = list(rows or [])[:max(1, int(top))]
+        lines: List[str] = [
+            f"{self.tag} 🌅 Dog 장전 관심 후보 — {day}",
+            f"관심종목 {int(count)}개 · 필터 통과 {int(passed)}개",
+        ]
+        for i, r in enumerate(rows, 1):
+            rank = r.get("rank") or i
+            name = r.get("name") or ""
+            code = r.get("code") or ""
+            px = r.get("prev_close")
+            chg = r.get("prev_change_pct")
+            bits = [f"{rank}. {name}({code})"]
+            if px is not None:
+                bits.append(f"전일 {won(px)}" + (f" {float(chg):+.1f}%" if chg is not None else ""))
+            if r.get("factor_score") is not None:
+                bits.append(f"팩터 {float(r['factor_score']):.0f}점")
+            if r.get("total_score") is not None:
+                bits.append(f"순위 {float(r['total_score']):.0f}점")
+            bits.append("통과" if r.get("ok") else "조건 미달")
+            lines.append(" · ".join(bits))
+        lines.append("장전에는 주문하지 않습니다 — 신규 매수는 09:05~11:30 창에서만.")
+        return "\n".join(lines)
+
     def error_message(self, title: str, detail: str = "") -> str:
         lines: List[str] = [f"{self.tag} ⚠️ {title}"]
         if detail:
@@ -263,6 +296,9 @@ class TelegramNotifier:
 
     def notify_close_summary(self, day: str, **kw: Any) -> bool:
         return self.send(self.close_summary_message(day, **kw))
+
+    def notify_premarket(self, day: str, rows: Optional[List[dict]] = None, **kw: Any) -> bool:
+        return self.send(self.premarket_message(day, rows, **kw))
 
 
 def notifier_from_settings(

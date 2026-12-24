@@ -23,10 +23,12 @@ try:  # 패키지 실행과 단독 실행을 모두 지원
         FilterDecision,
         MarketFilter,
         evaluate_entry_window,
+        evaluate_open_gap,
         filter_settings,
     )
     from .guards import GuardDecision, build_guards
     from .notifier import sell_kind_label, won as won_text
+    from .premarket import PREMARKET_NOTE, in_premarket_window, premarket_window
     from .risk import Limits, RiskManager, now_kst
     from .strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 except ImportError:  # pragma: no cover - 단독 실행 경로
@@ -34,10 +36,12 @@ except ImportError:  # pragma: no cover - 단독 실행 경로
         FilterDecision,
         MarketFilter,
         evaluate_entry_window,
+        evaluate_open_gap,
         filter_settings,
     )
     from guards import GuardDecision, build_guards
     from notifier import sell_kind_label, won as won_text
+    from premarket import PREMARKET_NOTE, in_premarket_window, premarket_window
     from risk import Limits, RiskManager, now_kst
     from strategies import Plan, Rule, build_plan, evaluate_exit, get_rule, round_tick
 
@@ -293,6 +297,7 @@ class Engine:
         scanner=None,
         guards=None,
         notifier=None,
+        premarket=None,
     ):
         self.broker = broker
         self.s = settings
@@ -337,6 +342,19 @@ class Engine:
         self.buy_window_enabled = bool(getattr(settings, "buy_window_enabled", True))
         self.buy_window_start = str(getattr(settings, "buy_window_start", "09:05") or "09:05")
         self.buy_window_end = str(getattr(settings, "buy_window_end", "10:30") or "10:30")
+
+        # ── 시초가 갭상승(+5% 이상) 추격 방지 ──────────────
+        self.open_gap_enabled = bool(getattr(settings, "open_gap_enabled", True))
+        try:
+            self.max_open_gap_pct = float(getattr(settings, "max_open_gap_pct", 5.0))
+        except (TypeError, ValueError):
+            self.max_open_gap_pct = 5.0
+        self.gap_decision: Optional[FilterDecision] = None
+
+        # ── 장전 후보 미리 뽑기 (08:30~09:00 KST · 주문 없음) ──
+        self.premarket = premarket
+        self.premarket_data: Optional[Dict[str, Any]] = None
+        self._premarket_notified_day: Optional[str] = None
 
         # ── 다종목 스캐너 (관심종목 → 팩터 1등 종목) ──────
         self.scanner = scanner
@@ -483,6 +501,95 @@ class Engine:
         self.size_factor = float(decision.size_factor or 1.0)
         return decision
 
+    # ── 시초가 갭상승(+5% 이상) 추격 방지 ──────────────
+    def _gap_gate(self, price: float, quote: Optional[Quote] = None) -> FilterDecision:
+        """진입 순간의 갭상승 판정 — 시가·현재가가 전일 종가 대비 +5% 이상이면 gap_fail."""
+        q = quote if quote is not None else self.last_quote
+        prev_close = float(getattr(q, "prev_close", 0.0) or 0.0) if q is not None else 0.0
+        day_open = float(getattr(q, "day_open", 0.0) or 0.0) if q is not None else 0.0
+        decision = evaluate_open_gap(price, prev_close, day_open,
+                                     enabled=self.open_gap_enabled,
+                                     max_gap_pct=self.max_open_gap_pct)
+        self.gap_decision = decision
+        return decision
+
+    def open_gap_state(self) -> Dict[str, Any]:
+        """status.json 에 실을 시초가 갭상승 필터 상태 — 지금 종목의 갭까지."""
+        q = self.last_quote
+        prev_close = float(getattr(q, "prev_close", 0.0) or 0.0) if q is not None else 0.0
+        day_open = float(getattr(q, "day_open", 0.0) or 0.0) if q is not None else 0.0
+        price = float(getattr(q, "price", 0.0) or 0.0) if q is not None else 0.0
+        d = evaluate_open_gap(price, prev_close, day_open, enabled=self.open_gap_enabled,
+                              max_gap_pct=self.max_open_gap_pct)
+        return {
+            "enabled": bool(self.open_gap_enabled and self.max_open_gap_pct > 0),
+            "max_pct": float(self.max_open_gap_pct),
+            "ok": bool(d.ok),
+            "code": d.code,
+            "label": d.label(),
+            "reason": d.reason,
+            "gap_pct": d.gap_pct,
+            "open_gap_pct": d.open_gap_pct,
+            "price_gap_pct": d.price_gap_pct,
+            "prev_close": prev_close or None,
+            "day_open": day_open or None,
+            "scope": "장 시작 후 신규 진입만 차단(SKIP gap_fail) · 보유 청산은 그대로",
+        }
+
+    # ── 장전 후보 미리 뽑기 (08:30~09:00 KST · 주문 없음) ──
+    def _maybe_premarket(self, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+        """장전 창이면 관심종목의 전일 종가 기준 후보를 준비한다 — 주문은 내지 않는다."""
+        if self.premarket is None:
+            return self.premarket_data
+        now = now or now_kst()
+        try:
+            res = self.premarket.maybe_run(now)
+        except Exception as e:  # noqa: BLE001 - 브리핑 오류로 매매를 세우지 않는다
+            log.warning("장전 후보 브리핑 실패(무시): %s", e)
+            return self.premarket_data
+        if res is not None:
+            self.premarket_data = res
+            day = res.get("date") or now.strftime("%Y-%m-%d")
+            if self._premarket_notified_day != day:
+                self._premarket_notified_day = day
+                self._notify("notify_premarket", day=day, rows=res.get("top") or [],
+                             passed=int(res.get("passed") or 0), count=int(res.get("count") or 0))
+        return self.premarket_data
+
+    def premarket_state(self, now: Optional[datetime] = None) -> Dict[str, Any]:
+        """status.json 에 실을 장전 후보 상태 — 최근 브리핑 상위 10개까지."""
+        now = now or now_kst()
+        if self.premarket is None:
+            return {"enabled": False}
+        start = str(getattr(self.premarket, "start", "08:30") or "08:30")
+        end = str(getattr(self.premarket, "end", "09:00") or "09:00")
+        data: Dict[str, Any] = {
+            "enabled": True,
+            "window": premarket_window(now, start, end),
+            "top_n": int(getattr(self.premarket, "top_n", 10) or 10),
+            "interval_seconds": float(getattr(self.premarket, "interval_seconds", 300.0) or 0.0),
+            "watch_count": len(getattr(self.premarket, "watchlist", []) or []),
+            "order_none": True,
+            "scope": "장전 후보만 준비 · 08:30~09:00 에는 주문하지 않음(신규 매수는 09:05~11:30)",
+            "note": PREMARKET_NOTE,
+        }
+        res = self.premarket_data
+        if res:
+            for k in ("at", "date", "count", "evaluated", "passed", "top_n", "top", "elapsed"):
+                if k in res:
+                    data[k] = res[k]
+            data["top_n"] = len(res.get("top") or [])
+            data["at"] = res.get("at")
+            data["date"] = res.get("date")
+            data["count"] = res.get("count")
+            data["evaluated"] = res.get("evaluated")
+            data["passed"] = res.get("passed")
+            data["top"] = res.get("top") or []
+        else:
+            data.update({"at": None, "date": None, "count": data["watch_count"], "evaluated": 0,
+                         "passed": 0, "top": []})
+        return data
+
     # ── 상태 ─────────────────────────────────────────
     @property
     def journal_path(self) -> Path:
@@ -520,6 +627,8 @@ class Engine:
             "filters": self.filter_decision.as_dict() if self.filter_decision else self.filter_state(),
             "filter_blocks": self.filter_blocks,
             "entry_window": self.window_state(now),
+            "open_gap": self.open_gap_state(),
+            "premarket": self.premarket_state(now),
             "guards": self.guard_state(),
             "size_factor": round(float(self.size_factor or 1.0), 2),
             "scanner": self.scan_state(),
@@ -675,6 +784,10 @@ class Engine:
     def cycle(self, force: bool = False, now: Optional[datetime] = None) -> Dict[str, Any]:
         """한 사이클 — force=True 는 장 시간·집중 매수 시간대를 건너뛴다(데모·테스트)."""
         now = now or now_kst()
+        # 장전 후보 미리 뽑기 — 08:30~09:00 이면 전일 종가로 관심 후보만 준비한다(주문 없음).
+        if self.premarket is not None and in_premarket_window(
+                now, getattr(self.premarket, "start", "08:30"), getattr(self.premarket, "end", "09:00")):
+            self._maybe_premarket(now)
         # 다종목 스캔 — 보유가 없고 장중일 때만. 1등 종목이 지금 종목과 다르면 갈아탄다.
         # (장이 닫혀 있으면 50종목 × 시세·일봉을 받을 이유가 없다 — 호출만 낭비된다)
         if self.scanner is not None and not self.risk.halted and \
@@ -693,8 +806,17 @@ class Engine:
 
         # 시장 시간
         if self.s.market_hours_only and not force and not is_market_open(now):
+            skipped = "장 마감"
+            premarket_now = None
+            if self.premarket is not None and in_premarket_window(
+                    now, getattr(self.premarket, "start", "08:30"), getattr(self.premarket, "end", "09:00")):
+                skipped = "장전 — 후보만 준비(주문 없음)"
+                premarket_now = self.premarket_state(now)
             self.write_status(price, now)
-            return {"skipped": "장 마감", "price": price}
+            out = {"skipped": skipped, "price": price}
+            if premarket_now is not None:
+                out["premarket"] = premarket_now
+            return out
 
         # 리스크 관찰 — 급락/트레일링/본전
         events = self.risk.observe(price)
@@ -815,6 +937,19 @@ class Engine:
                             self._filter_logged.add(key)
                             self.log_trade({"side": "FILTER", "price": price, "qty": 0,
                                             "reason": f"진입 차단 — {gate.reason}", "code": gate.code})
+                        break
+                    # ①-2 시초가 갭상승(+5% 이상) 추격 방지 — 시가·현재가가 전일 종가 대비 +5% 이상이면 SKIP
+                    gap = self._gap_gate(price, q)
+                    if gap.blocked:
+                        self.filter_blocks += 1
+                        self.filter_decision = gap
+                        actions.append({"action": "FILTER", "level": level.n, "reason": gap.reason,
+                                        "code": gap.code, "detail": gap.as_dict()})
+                        key = (self.day, gap.code)
+                        if key not in self._filter_logged:
+                            self._filter_logged.add(key)
+                            self.log_trade({"side": "FILTER", "price": price, "qty": 0,
+                                            "reason": f"진입 차단 — {gap.reason}", "code": gap.code})
                         break
                     # ② 안전장치 — 공시·거래정지·공매도면 사지 않고, 오늘 변동성 주의면 비중을 줄인다
                     guard = self._guard_gate(price, now)
@@ -969,5 +1104,18 @@ def build_engine(settings, demo: bool = False) -> Engine:
         except ImportError:  # pragma: no cover
             from notifier import notifier_from_settings
         notifier = notifier_from_settings(settings)
+
+    # 장전 후보 미리 뽑기 (08:30~09:00 · 주문 없음)
+    premarket = None
+    if bool(getattr(settings, "premarket_enabled", True)) and getattr(settings, "watchlist", None):
+        try:
+            from .premarket import build_premarket
+        except ImportError:  # pragma: no cover
+            from premarket import build_premarket
+        try:
+            premarket = build_premarket(settings, broker, demo=virtual)
+        except Exception as e:  # noqa: BLE001 - 브리핑을 못 만들어도 매매는 돈다
+            log.warning("장전 후보 브리핑 초기화 실패 — 건너뜀: %s", e)
+            premarket = None
     return Engine(broker, settings, state_dir=Path(settings.state_dir), scanner=scanner, guards=guards,
-                  notifier=notifier)
+                  notifier=notifier, premarket=premarket)
